@@ -41,24 +41,13 @@ struct NetworkUsage {
     let uploadBytesPerSecond: Double
 }
 
-struct BatteryUsage {
-    let isPresent: Bool
-    let percentage: Double
-    let isCharging: Bool
-    let isPluggedIn: Bool
-    let health: String?
-    let timeRemainingMinutes: Int?
-    let powerWatts: Double?
+struct ProcessUsage: Identifiable, Equatable {
+    let pid: pid_t
+    let name: String
+    let cpuUsage: Double
+    let memoryBytes: UInt64
 
-    static let unavailable = BatteryUsage(
-        isPresent: false,
-        percentage: 0,
-        isCharging: false,
-        isPluggedIn: false,
-        health: nil,
-        timeRemainingMinutes: nil,
-        powerWatts: nil
-    )
+    var id: pid_t { pid }
 }
 
 struct SystemMetrics {
@@ -66,6 +55,6 @@ struct SystemMetrics {
     var memory: MemoryUsage?
     var disk: DiskUsage?
     var network: NetworkUsage?
-    var battery: BatteryUsage = .unavailable
+    var processes: [ProcessUsage] = []
     var sampledAt = Date()
 }

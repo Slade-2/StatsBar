@@ -38,11 +38,37 @@ enum ByteFormatting {
         )
     }
 
+    static func compactStatusRate(_ bytesPerSecond: Double) -> String {
+        let units = ["K", "M", "G", "T", "P"]
+        var value = max(bytesPerSecond, 0) / 1_000
+        var unitIndex = 0
+
+        while value >= 1_000, unitIndex < units.count - 1 {
+            value /= 1_000
+            unitIndex += 1
+        }
+
+        return String(
+            format: "%.1f%@",
+            locale: Locale(identifier: "en_US_POSIX"),
+            value,
+            units[unitIndex]
+        )
+    }
+
     static func percentage(_ value: Double) -> String {
         String(
             format: "%.0f%%",
             locale: Locale(identifier: "en_US_POSIX"),
             min(max(value, 0), 1) * 100
+        )
+    }
+
+    static func processPercentage(_ value: Double) -> String {
+        String(
+            format: "%.1f%%",
+            locale: Locale(identifier: "en_US_POSIX"),
+            max(value, 0) * 100
         )
     }
 }
