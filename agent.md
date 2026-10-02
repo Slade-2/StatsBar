@@ -1,5 +1,64 @@
 # StatsBar 开发记录
 
+## 硬件资源历史曲线图（2026-10-02）
+
+### 功能
+
+- 新增 `HistoryStore`，使用 `~/Library/Application Support/StatsBar/history.db` 保存硬件历史。
+- SQLite 通过 Swift Package `systemLibrary` target `CSQLite` 桥接系统 `libsqlite3`，无第三方依赖。
+- `samples` 保存秒级原始数据，`samples_minute` 保存分钟均值；数据库启用 WAL。
+- 每秒采样先进入内存缓冲，每 30 条在单事务中批量写入。
+- 每小时后执行维护：补齐分钟聚合、删除 24 小时前原始数据、删除 30 天前分钟数据并截断 WAL。
+- 查询接口为 `fetch(metric:timeRange:)`，10m/1h 读取 `samples`，6h/24h 读取 `samples_minute`；10m 约 600 点，渲染前降采样到约 500 点。
+- 启动时执行 SQLite `quick_check`；数据库损坏时关闭连接、删除损坏文件并重建空库。
+- CPU 采样模型新增用户态、系统态占比，供历史总览卡片实时显示。
+- 内存采样新增内存压力近似值 `(wire_count + compressor_page_count) / total_pages`、可用内存和 `kern.memorystatus_vm_pressure_level` 状态；数据库通过 `ALTER TABLE` 为旧库补充 `mem_pressure` 列，旧数据的 NULL 值在查询时跳过。
+- CPU 温度每 5 秒采样一次，通过独立 `CSMC` C target 枚举 AppleSMC `Tp*`/`Te*` 的 `flt `/`sp78` 传感器，过滤 0–150℃ 后取最高值；无可用传感器时返回 nil。
+
+### UI
+
+- 新增 SwiftUI Charts“总览 + 曲线”卡片，替换 CPU、内存原先的总览卡片以及硬盘、网络的分散总览/速率卡片。
+- 时间范围改为设置页全局项，10m / 1h / 6h / 24h 默认 10m，随 AppSettings Codable 快照持久化，四张卡片统一跟随；旧 `history.range.<metric>` key 启动时清理。
+- 卡片改为左上角 `icon + 指标名` 13pt 标题、右上角 24pt 主数值、下方副指标和图表；CPU 右上角数值下方仅显示小号温度值，并保留 User/System 双列，移除卡片内时间选择器和 Live 标识。
+- 四个卡片均支持鼠标 hover 最近点、垂直参考线和边界内提示卡；10m/1h 显示到秒，6h 显示到分钟，24h 附带日期。
+- 内存卡片显示绿/橙/红压力状态和 3% 颜色迟滞，副指标显示可用内存，曲线改用 `mem_pressure`。
+- 曲线按采样间隔拆分为独立 segment；睡眠或关机造成长间隔时线和面积自然断开，不跨空白补线。
+- 修复菜单型 `Picker` 选择时间范围后，`NSPopover.transient` 偶尔不再响应外部点击的问题：Popover 展示期间增加应用内鼠标监听，并在应用失活时兜底关闭；状态栏按钮和弹出菜单事件被排除。
+- 状态栏模板图由延迟 drawing handler 改为预生成 bitmap representation，避免网络速率变化时 AppKit 每帧重新 rasterize SF Symbol。
+- 单指标最多渲染 500 点，双指标每条最多 250 点；使用 LTTB 降采样保持峰值和曲线形状。
+- 图表仅在对应 Popover 打开时创建，关闭后释放内容，避免四个隐藏 Charts 视图常驻。
+- Popover 改为按需创建，避免空闲时持有四个 `NSHostingView`。
+- 硬盘、网络设置项合并为“总览与历史曲线”，并兼容旧版 UserDefaults 字段。
+
+### 遇到的问题
+
+- 首次实现将四个 Popover 全部提前创建，Charts 视图图在空闲时仍常驻，Release 物理内存一度升至约 170MB。
+- 改为按需创建并释放 Popover 后，空闲 CPU 恢复到约 1.2–1.6%，`top` 内存约 37MB，堆栈中不再常驻 Charts/NSHostingView。
+- 故意写入损坏的 `history.db` 后启动，应用成功重建 `samples`、`samples_minute` 并继续采样。
+- 菜单型 `Picker` 会改变 Popover 的 key window 状态，导致系统自带的 transient 外部点击关闭不可靠；本次显式监听应用内外窗口点击，并确保 Popover 打开后 App 处于 active 状态。第一版使用的全局鼠标监听会收到无窗口号的菜单事件，导致首次点击切换闪现但不展开，已改为本地监听加 App 失活兜底。
+- `goodolclint/swift-soc-metrics` 的公开 CPU 温度 API 返回 P/E 传感器均值，无法满足最高值要求，因此只参考其 AppleSMC 思路，项目内独立实现 key 枚举与最大值读取。
+
+### 验证
+
+- `swift build`：通过，无编译警告。
+- `swift build -c release`：通过，无编译警告。
+- `scripts/build-app.sh release`：通过。
+- `codesign --verify --deep --strict build/StatsBar.app`：通过。
+- `otool -L`：确认只链接系统 `libsqlite3.dylib` 和系统框架。
+- 实际运行采样：30 条原始数据批量落库，下一阶段生成对应分钟均值。
+- 实际运行资源：最终 Release `.app` 稳态约 3% CPU / 39.7MB physical footprint；同一环境下未包含本轮改动的 baseline 约 1.5% / 36.8MB，状态栏 bitmap 缓存修复后未再出现持续增长。
+- 本轮完整清理构建：`swift build` 与 `swift build -c release` 均通过且无 warning。
+- `scripts/build-app.sh release`、`codesign --verify --deep --strict build/StatsBar.app` 通过。
+- 离屏渲染核对 CPU、内存、硬盘、网络四张卡片，确认菜单选择、主副指标、彩色图例、2pt 曲线和渐变面积正常。
+- 构造 10 分钟无数据间隔后离屏渲染，确认曲线与面积在该区间断开。
+- Release 实际运行持续写入 `mem_pressure`，分钟表聚合值正确；进程稳定运行。
+- 修复后再次通过 `swift build`、`swift build -c release`、`scripts/build-app.sh release` 和 `codesign --verify --deep --strict build/StatsBar.app`。
+- 本轮重新清理构建，Debug/Release 均无 warning，打包与严格签名校验通过。
+- AppleSMC 临时探针读到 CPU 集群最高温度 `97.6℃`；同一时刻 `swift-soc-metrics` 的均值 API 返回 `85.8℃`，确认最大值口径生效。
+- 设置迁移探针确认：旧 Codable 快照缺省为 10 分钟、旧 `history.range.<metric>` key 被清理、新时间范围写入后可重新加载。
+- 离屏渲染核对四张新布局卡片，确认 CPU 温度、User/System 双列、大数值、圆点图例和曲线均正常。
+- 无窗口菜单栏应用的系统 UI 自动化读取不稳定，四张卡片的真实鼠标 hover 仍需人工最终点验；代码路径、提示卡布局和格式化分支已通过编译与离屏渲染核对。
+
 ## 当前任务
 
 在 `codex/Setting` 分支新增设置界面，将状态栏改为 CPU、内存、硬盘、网络四个独立图标，并支持按硬件配置详情区块。
@@ -114,12 +173,12 @@
   - 内存总量与活跃、联动、压缩、空闲内存（`host_statistics64`、`sysctlbyname`）。
   - 根卷容量及磁盘读写速率（Foundation 资源 API、IOKit）。
   - 网络上下行速率（`getifaddrs`）。
-- 预留温度与风扇采样器，当前返回不可用状态，避免接入第一版中的私有接口。
+- 温度采样器通过 AppleSMC 私有用户客户端读取 CPU 集群最高温度；风扇读取仍返回不可用。
 - 增加 `.app` 打包脚本，启用 `LSUIElement` 并保持 App Sandbox 关闭。
 
 ## 已知限制
 
-- 未接入 Apple Silicon 私有 IOReport/SPU 传感器接口。
+- CPU 温度依赖私有 `AppleSMC` 用户客户端及 `Tp*` / `Te*` key 约定，macOS 或芯片变更后可能只能显示 `--`；不读取风扇或 GPU 温度。
 - 进程列表不提供结束进程、提权、按应用聚合、逐进程磁盘 I/O 或网络流量排行。
 - 独立状态栏图标使用 macOS 原生最小间距，设置中的 `0pt` 表示不增加额外间距。
 - Swift Package 运行产物不是 Xcode GUI 工程；可通过仓库内脚本生成标准 `.app`。

@@ -49,23 +49,123 @@ struct MemoryDetailSettings: Codable, Equatable {
 }
 
 struct DiskDetailSettings: Codable, Equatable {
-    var showCapacity = true
-    var showReadRate = true
-    var showWriteRate = true
+    var showOverview = true
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case showOverview
+        case showCapacity
+        case showReadRate
+        case showWriteRate
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let showOverview = try container.decodeIfPresent(Bool.self, forKey: .showOverview) {
+            self.showOverview = showOverview
+            return
+        }
+
+        let showCapacity = try container.decodeIfPresent(Bool.self, forKey: .showCapacity) ?? true
+        let showReadRate = try container.decodeIfPresent(Bool.self, forKey: .showReadRate) ?? true
+        let showWriteRate = try container.decodeIfPresent(Bool.self, forKey: .showWriteRate) ?? true
+        showOverview = showCapacity || showReadRate || showWriteRate
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(showOverview, forKey: .showOverview)
+    }
 }
 
 struct NetworkDetailSettings: Codable, Equatable {
-    var showDownloadRate = true
-    var showUploadRate = true
+    var showOverview = true
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case showOverview
+        case showDownloadRate
+        case showUploadRate
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let showOverview = try container.decodeIfPresent(Bool.self, forKey: .showOverview) {
+            self.showOverview = showOverview
+            return
+        }
+
+        let showDownloadRate = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .showDownloadRate
+        ) ?? true
+        let showUploadRate = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .showUploadRate
+        ) ?? true
+        showOverview = showDownloadRate || showUploadRate
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(showOverview, forKey: .showOverview)
+    }
 }
 
 struct AppSettings: Codable, Equatable {
     var enabledMetrics = Set(MonitorMetric.allCases)
     var iconSpacing = 0.0
+    var historyTimeRange = HistoryTimeRange.tenMinutes
     var cpu = CPUDetailSettings()
     var memory = MemoryDetailSettings()
     var disk = DiskDetailSettings()
     var network = NetworkDetailSettings()
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabledMetrics
+        case iconSpacing
+        case historyTimeRange
+        case cpu
+        case memory
+        case disk
+        case network
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabledMetrics = try container.decodeIfPresent(
+            Set<MonitorMetric>.self,
+            forKey: .enabledMetrics
+        ) ?? Set(MonitorMetric.allCases)
+        iconSpacing = try container.decodeIfPresent(
+            Double.self,
+            forKey: .iconSpacing
+        ) ?? 0
+        historyTimeRange = try container.decodeIfPresent(
+            HistoryTimeRange.self,
+            forKey: .historyTimeRange
+        ) ?? .tenMinutes
+        cpu = try container.decodeIfPresent(
+            CPUDetailSettings.self,
+            forKey: .cpu
+        ) ?? CPUDetailSettings()
+        memory = try container.decodeIfPresent(
+            MemoryDetailSettings.self,
+            forKey: .memory
+        ) ?? MemoryDetailSettings()
+        disk = try container.decodeIfPresent(
+            DiskDetailSettings.self,
+            forKey: .disk
+        ) ?? DiskDetailSettings()
+        network = try container.decodeIfPresent(
+            NetworkDetailSettings.self,
+            forKey: .network
+        ) ?? NetworkDetailSettings()
+    }
 
     var orderedEnabledMetrics: [MonitorMetric] {
         MonitorMetric.allCases.filter(enabledMetrics.contains)
@@ -87,11 +187,20 @@ final class SettingsStore: ObservableObject {
 
     private static let storageKey = "StatsBar.Settings"
     private static let schemaVersion = 1
+    private static let legacyHistoryRangeKeys = [
+        "history.range.cpu",
+        "history.range.mem",
+        "history.range.disk",
+        "history.range.net"
+    ]
 
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        for key in Self.legacyHistoryRangeKeys {
+            defaults.removeObject(forKey: key)
+        }
 
         guard let data = defaults.data(forKey: Self.storageKey),
               let snapshot = try? JSONDecoder().decode(PersistedSettings.self, from: data),

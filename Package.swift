@@ -11,8 +11,21 @@ let package = Package(
         .executable(name: "StatsBar", targets: ["StatsBar"])
     ],
     targets: [
+        .systemLibrary(
+            name: "CSQLite",
+            path: "Sources/CSQLite"
+        ),
+        .target(
+            name: "CSMC",
+            path: "Sources/CSMC",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("IOKit")
+            ]
+        ),
         .executableTarget(
             name: "StatsBar",
+            dependencies: ["CSQLite", "CSMC"],
             path: "Sources/StatsBar",
             linkerSettings: [
                 .linkedFramework("AppKit"),

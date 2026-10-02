@@ -7,6 +7,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let monitor: SystemMonitor
     private let settingsStore: SettingsStore
     private let openSettings: () -> Void
+    private let popoverState = PopoverState()
 
     private var statusItems: [MonitorMetric: NSStatusItem] = [:]
     private var popovers: [MonitorMetric: NSPopover] = [:]
@@ -15,6 +16,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var previousLayout: StatusBarLayout?
     private var statusImageKeys: [MonitorMetric: String] = [:]
     private var statusImages: [MonitorMetric: NSImage] = [:]
+    private var outsideClickLocalMonitor: Any?
+    private weak var currentPopoverWindow: NSWindow?
+
+    private static let outsideClickEvents: NSEvent.EventTypeMask = [
+        .leftMouseDown,
+        .rightMouseDown,
+        .otherMouseDown
+    ]
 
     init(
         monitor: SystemMonitor,
@@ -41,6 +50,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 self?.apply(settings)
             }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(
+            for: NSApplication.didResignActiveNotification
+        )
+        .sink { [weak self] _ in
+            DispatchQueue.main.async {
+                guard !NSApplication.shared.isActive else { return }
+                self?.closeCurrentPopover()
+            }
+        }
+        .store(in: &cancellables)
     }
 
     private func apply(_ settings: AppSettings) {
@@ -74,10 +94,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func rebuildStatusItems(using settings: AppSettings) {
         monitor.setProcessSamplingEnabled(false)
         currentPopoverMetric = nil
+        popoverState.visibleMetric = nil
 
         for item in statusItems.values {
             NSStatusBar.system.removeStatusItem(item)
         }
+        for popover in Array(popovers.values) where popover.isShown {
+            popover.performClose(nil)
+        }
+        removeOutsideClickMonitor()
         statusItems.removeAll()
         popovers.removeAll()
 
@@ -90,7 +115,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 extraSpacing: extraSpacing
             )
             statusItems[metric] = statusItem
-            popovers[metric] = makePopover(for: metric)
         }
 
         previousLayout = StatusBarLayout(
@@ -143,6 +167,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         let rootView = MetricDetailView(
             monitor: monitor,
+            historyStore: monitor.historyStore,
+            popoverState: popoverState,
             settingsStore: settingsStore,
             metric: metric,
             openSettings: openSettings,
@@ -170,9 +196,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         for metric: MonitorMetric,
         relativeTo button: NSStatusBarButton
     ) {
-        guard let popover = popovers[metric] else { return }
-
-        if popover.isShown {
+        if let popover = popovers[metric], popover.isShown {
             popover.performClose(nil)
             return
         }
@@ -181,16 +205,85 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
            let currentPopover = popovers[currentPopoverMetric],
            currentPopover.isShown {
             currentPopover.performClose(nil)
+            popovers[currentPopoverMetric] = nil
+            self.currentPopoverMetric = nil
+            popoverState.visibleMetric = nil
+            monitor.setProcessSamplingEnabled(false)
         }
 
+        let popover = makePopover(for: metric)
+        popovers[metric] = popover
         self.currentPopoverMetric = metric
+        popoverState.visibleMetric = metric
         updateProcessSampling(for: metric, settings: settingsStore.settings)
         popover.show(
             relativeTo: popoverAnchorRect(in: button),
             of: button,
             preferredEdge: preferredEdge(for: button)
         )
+        installOutsideClickMonitor(for: popover)
+        NSApplication.shared.activate(ignoringOtherApps: true)
         popover.contentViewController?.view.window?.makeKey()
+    }
+
+    private func installOutsideClickMonitor(for popover: NSPopover) {
+        removeOutsideClickMonitor()
+        currentPopoverWindow = popover.contentViewController?.view.window
+
+        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: Self.outsideClickEvents
+        ) { [weak self] event in
+            if event.window != nil {
+                self?.handleOutsideClick(event)
+            }
+            return event
+        }
+    }
+
+    private func handleOutsideClick(_ event: NSEvent) {
+        guard let currentPopoverWindow,
+              event.window !== currentPopoverWindow,
+              !isMenuWindow(event.window),
+              !isStatusBarWindow(event.window) else {
+            return
+        }
+        closeCurrentPopover()
+    }
+
+    private func isMenuWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        if window.level == .popUpMenu {
+            return true
+        }
+        return NSStringFromClass(type(of: window))
+            .localizedCaseInsensitiveContains("Menu")
+    }
+
+    private func closeCurrentPopover() {
+        guard let metric = currentPopoverMetric,
+              let popover = popovers[metric],
+              popover.isShown else {
+            removeOutsideClickMonitor()
+            return
+        }
+
+        removeOutsideClickMonitor()
+        popover.performClose(nil)
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let outsideClickLocalMonitor {
+            NSEvent.removeMonitor(outsideClickLocalMonitor)
+            self.outsideClickLocalMonitor = nil
+        }
+        currentPopoverWindow = nil
+    }
+
+    private func isStatusBarWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return statusItems.values.contains {
+            $0.button?.window === window
+        }
     }
 
     private func showContextMenu(
@@ -396,7 +489,32 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         size: NSSize,
         drawingHandler: @escaping (NSRect) -> Bool
     ) -> NSImage {
-        let image = NSImage(size: size, flipped: false, drawingHandler: drawingHandler)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        guard let representation = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(ceil(size.width * scale)),
+            pixelsHigh: Int(ceil(size.height * scale)),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return NSImage(size: size)
+        }
+        representation.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(
+            bitmapImageRep: representation
+        )
+        _ = drawingHandler(NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: size)
+        image.addRepresentation(representation)
         image.isTemplate = true
         return image
     }
@@ -412,6 +530,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        removeOutsideClickMonitor()
+
         guard let closedPopover = notification.object as? NSPopover,
               let metric = popovers.first(where: { $0.value === closedPopover })?.key,
               currentPopoverMetric == metric else {
@@ -419,7 +539,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
 
         currentPopoverMetric = nil
+        popoverState.visibleMetric = nil
         monitor.setProcessSamplingEnabled(false)
+        closedPopover.contentViewController = nil
+        popovers[metric] = nil
     }
 
     private func updateProcessSampling(

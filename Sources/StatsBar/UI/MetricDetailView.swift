@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MetricDetailView: View {
     @ObservedObject var monitor: SystemMonitor
+    @ObservedObject var historyStore: HistoryStore
+    @ObservedObject var popoverState: PopoverState
     @ObservedObject var settingsStore: SettingsStore
 
     let metric: MonitorMetric
@@ -15,25 +17,12 @@ struct MetricDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
             content
             footer
         }
         .padding(14)
         .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var header: some View {
-        HStack {
-            Label(metric.title, systemImage: metric.symbolName)
-                .font(.system(size: 15, weight: .semibold))
-            Spacer()
-            Text(monitor.metrics.sampledAt, style: .time)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 2)
     }
 
     @ViewBuilder
@@ -56,8 +45,8 @@ struct MetricDetailView: View {
         let hasContent = settings.showOverview || settings.showCores || settings.showTopProcesses
 
         if hasContent {
-            if settings.showOverview {
-                cpuOverviewCard
+            if settings.showOverview, popoverState.visibleMetric == metric {
+                historyOverviewCard(.cpu)
             }
             if settings.showCores {
                 cpuCoresCard
@@ -76,8 +65,8 @@ struct MetricDetailView: View {
         let hasContent = settings.showOverview || settings.showBreakdown || settings.showTopProcesses
 
         if hasContent {
-            if settings.showOverview {
-                memoryOverviewCard
+            if settings.showOverview, popoverState.visibleMetric == metric {
+                historyOverviewCard(.memory)
             }
             if settings.showBreakdown {
                 memoryBreakdownCard
@@ -93,30 +82,9 @@ struct MetricDetailView: View {
     @ViewBuilder
     private var diskContent: some View {
         let settings = settingsStore.settings.disk
-        let hasContent = settings.showCapacity || settings.showReadRate || settings.showWriteRate
 
-        if hasContent {
-            if settings.showCapacity {
-                diskCapacityCard
-            }
-            if settings.showReadRate {
-                diskRateCard(
-                    title: "读取速率",
-                    systemImage: "arrow.down",
-                    value: monitor.metrics.disk.map {
-                        ByteFormatting.rate($0.readBytesPerSecond)
-                    }
-                )
-            }
-            if settings.showWriteRate {
-                diskRateCard(
-                    title: "写入速率",
-                    systemImage: "arrow.up",
-                    value: monitor.metrics.disk.map {
-                        ByteFormatting.rate($0.writtenBytesPerSecond)
-                    }
-                )
-            }
+        if settings.showOverview, popoverState.visibleMetric == metric {
+            historyOverviewCard(.disk)
         } else {
             emptyContentCard
         }
@@ -125,59 +93,21 @@ struct MetricDetailView: View {
     @ViewBuilder
     private var networkContent: some View {
         let settings = settingsStore.settings.network
-        let hasContent = settings.showDownloadRate || settings.showUploadRate
 
-        if hasContent {
-            if settings.showDownloadRate {
-                diskRateCard(
-                    title: "下载速率",
-                    systemImage: "arrow.down",
-                    value: monitor.metrics.network.map {
-                        ByteFormatting.rate($0.downloadBytesPerSecond)
-                    }
-                )
-            }
-            if settings.showUploadRate {
-                diskRateCard(
-                    title: "上传速率",
-                    systemImage: "arrow.up",
-                    value: monitor.metrics.network.map {
-                        ByteFormatting.rate($0.uploadBytesPerSecond)
-                    }
-                )
-            }
+        if settings.showOverview, popoverState.visibleMetric == metric {
+            historyOverviewCard(.network)
         } else {
             emptyContentCard
         }
     }
 
-    private var cpuOverviewCard: some View {
-        card(
-            title: "CPU 总览",
-            systemImage: "gauge.with.dots.needle.50percent",
-            summaryLabel: "总负载",
-            summaryValue: monitor.metrics.cpu.map {
-                ByteFormatting.percentage($0.total)
-            } ?? "--"
-        ) {
-            if let cpu = monitor.metrics.cpu {
-                VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: cpu.total)
-                        .progressViewStyle(.linear)
-                        .tint(coreColor(cpu.total))
-                    HStack {
-                        Text("逻辑核心")
-                            .font(secondaryFont)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(cpu.cores.count)")
-                            .font(valueFont)
-                    }
-                }
-            } else {
-                placeholder
-            }
-        }
+    private func historyOverviewCard(_ metric: MonitorMetric) -> some View {
+        HistoryOverviewCard(
+            historyStore: historyStore,
+            metrics: monitor.metrics,
+            metric: metric,
+            timeRange: settingsStore.settings.historyTimeRange
+        )
     }
 
     private var cpuCoresCard: some View {
@@ -203,33 +133,6 @@ struct MetricDetailView: View {
                                 .progressViewStyle(.linear)
                                 .tint(coreColor(core.usage))
                         }
-                    }
-                }
-            } else {
-                placeholder
-            }
-        }
-    }
-
-    private var memoryOverviewCard: some View {
-        card(
-            title: "内存总览",
-            systemImage: "memorychip",
-            summaryLabel: "已用",
-            summaryValue: memorySummary
-        ) {
-            if let memory = monitor.metrics.memory {
-                VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: memory.usage)
-                        .progressViewStyle(.linear)
-                        .tint(.blue)
-                    HStack {
-                        Text("可用")
-                            .font(secondaryFont)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(ByteFormatting.bytes(memory.totalBytes - memory.usedBytes))
-                            .font(valueFont)
                     }
                 }
             } else {
@@ -273,56 +176,6 @@ struct MetricDetailView: View {
                         }
                     }
                 }
-            } else {
-                placeholder
-            }
-        }
-    }
-
-    private var diskCapacityCard: some View {
-        card(
-            title: "容量使用率",
-            systemImage: "internaldrive",
-            summaryLabel: "已用",
-            summaryValue: monitor.metrics.disk.map {
-                ByteFormatting.percentage($0.usage)
-            } ?? "--"
-        ) {
-            if let disk = monitor.metrics.disk {
-                VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: disk.usage)
-                        .progressViewStyle(.linear)
-                        .tint(.blue)
-                    HStack {
-                        Text("\(ByteFormatting.bytes(disk.availableBytes)) 可用")
-                            .font(secondaryFont)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(ByteFormatting.bytes(disk.totalBytes))
-                            .font(valueFont)
-                    }
-                }
-            } else {
-                placeholder
-            }
-        }
-    }
-
-    private func diskRateCard(
-        title: String,
-        systemImage: String,
-        value: String?
-    ) -> some View {
-        card(
-            title: title,
-            systemImage: systemImage,
-            summaryLabel: "实时",
-            summaryValue: value
-        ) {
-            if let value {
-                Text(value)
-                    .font(.system(size: 24, weight: .semibold).monospacedDigit())
-                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 placeholder
             }
@@ -431,11 +284,6 @@ struct MetricDetailView: View {
         }
         .padding(.horizontal, 2)
         .padding(.top, 2)
-    }
-
-    private var memorySummary: String {
-        guard let memory = monitor.metrics.memory else { return "--" }
-        return "\(ByteFormatting.bytes(memory.usedBytes)) / \(ByteFormatting.bytes(memory.totalBytes))"
     }
 
     private var coreColumns: [GridItem] {

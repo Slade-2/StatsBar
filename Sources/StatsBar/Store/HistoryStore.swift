@@ -1,0 +1,603 @@
+import CSQLite
+import Combine
+import Foundation
+
+final class HistoryStore: ObservableObject {
+    @Published private(set) var revision: UInt64 = 0
+
+    private static let batchSize = 30
+    private static let rawRetention: TimeInterval = 24 * 60 * 60
+    private static let minuteRetention: TimeInterval = 30 * 24 * 60 * 60
+    private static let recentRetention: TimeInterval = 120
+
+    private struct SampleRecord {
+        let ts: Int64
+        let cpu: Double?
+        let memory: Double?
+        let memoryPressure: Double?
+        let diskRead: Double?
+        let diskWrite: Double?
+        let networkUp: Double?
+        let networkDown: Double?
+
+        var hasValue: Bool {
+            cpu != nil
+                || memory != nil
+                || memoryPressure != nil
+                || diskRead != nil
+                || diskWrite != nil
+                || networkUp != nil
+                || networkDown != nil
+        }
+    }
+
+    private let databaseURL: URL
+    private let databaseQueue = DispatchQueue(
+        label: "com.example.StatsBar.history",
+        qos: .utility
+    )
+    private let databaseQueueKey = DispatchSpecificKey<UInt8>()
+
+    private var connectionPath: String
+    private var database: OpaquePointer?
+    private var pendingSamples: [SampleRecord] = []
+    private var recentSamples: [SampleRecord] = []
+    private var maintenanceTimer: DispatchSourceTimer?
+
+    init(databaseURL: URL = HistoryStore.defaultDatabaseURL()) {
+        self.databaseURL = databaseURL
+        self.connectionPath = databaseURL.path
+        databaseQueue.setSpecific(key: databaseQueueKey, value: 1)
+
+        try? FileManager.default.createDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+
+        if !configureDatabase() {
+            removeDatabaseFiles()
+            if !configureDatabase() {
+                connectionPath = ":memory:"
+                _ = configureDatabase()
+            }
+        }
+
+        syncDatabaseQueue {
+            performMaintenance(now: Date())
+        }
+    }
+
+    deinit {
+        closeDatabase()
+    }
+
+    func start() {
+        guard maintenanceTimer == nil else { return }
+
+        let timer = DispatchSource.makeTimerSource(queue: databaseQueue)
+        timer.schedule(
+            deadline: .now() + 60 * 60,
+            repeating: 60 * 60,
+            leeway: .seconds(30)
+        )
+        timer.setEventHandler { [weak self] in
+            self?.performMaintenance(now: Date())
+        }
+        maintenanceTimer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        maintenanceTimer?.cancel()
+        maintenanceTimer = nil
+
+        syncDatabaseQueue {
+            flushPendingSamples()
+            performMaintenance(now: Date())
+            checkpoint()
+        }
+    }
+
+    func record(_ metrics: SystemMetrics) {
+        let sample = SampleRecord(
+            ts: Int64(metrics.sampledAt.timeIntervalSince1970),
+            cpu: metrics.cpu.map { min(max($0.total * 100, 0), 100) },
+            memory: metrics.memory.map { min(max($0.usage * 100, 0), 100) },
+            memoryPressure: metrics.memory.map {
+                min(max($0.pressure * 100, 0), 100)
+            },
+            diskRead: metrics.disk.map { max($0.readBytesPerSecond, 0) },
+            diskWrite: metrics.disk.map { max($0.writtenBytesPerSecond, 0) },
+            networkUp: metrics.network.map { max($0.uploadBytesPerSecond, 0) },
+            networkDown: metrics.network.map { max($0.downloadBytesPerSecond, 0) }
+        )
+
+        guard sample.hasValue else { return }
+
+        databaseQueue.async { [weak self] in
+            guard let self else { return }
+
+            self.pendingSamples.append(sample)
+            self.recentSamples.append(sample)
+            self.trimRecentSamples(referenceTimestamp: sample.ts)
+
+            if self.pendingSamples.count >= Self.batchSize {
+                self.flushPendingSamples()
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                self?.revision &+= 1
+            }
+        }
+    }
+
+    func fetch(
+        metric: HistoryMetric,
+        timeRange: HistoryTimeRange
+    ) -> [(ts: Int64, value: Double)] {
+        syncDatabaseQueue {
+            let startTimestamp = Int64(
+                timeRange.startDate(from: Date()).timeIntervalSince1970
+            )
+            var values: [Int64: Double] = [:]
+
+            for point in query(metric: metric, timeRange: timeRange, from: startTimestamp) {
+                values[point.ts] = point.value
+            }
+
+            for sample in recentSamples where sample.ts >= startTimestamp {
+                if let value = value(for: metric, in: sample) {
+                    values[sample.ts] = value
+                }
+            }
+
+            return values.keys.sorted().compactMap { timestamp in
+                values[timestamp].map { (timestamp, $0) }
+            }
+        }
+    }
+
+    private func query(
+        metric: HistoryMetric,
+        timeRange: HistoryTimeRange,
+        from startTimestamp: Int64
+    ) -> [(ts: Int64, value: Double)] {
+        guard let database else { return [] }
+
+        let table = timeRange == .sixHours || timeRange == .twentyFourHours
+            ? "samples_minute"
+            : "samples"
+        let sql = """
+        SELECT ts, \(metric.columnName)
+        FROM \(table)
+        WHERE ts >= ?1 AND \(metric.columnName) IS NOT NULL
+        ORDER BY ts;
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            return []
+        }
+        defer { sqlite3_finalize(statement) }
+
+        sqlite3_bind_int64(statement, 1, startTimestamp)
+
+        var result: [(ts: Int64, value: Double)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(
+                (
+                    ts: sqlite3_column_int64(statement, 0),
+                    value: sqlite3_column_double(statement, 1)
+                )
+            )
+        }
+        return result
+    }
+
+    private func value(for metric: HistoryMetric, in sample: SampleRecord) -> Double? {
+        switch metric {
+        case .cpu:
+            return sample.cpu
+        case .memoryPressure:
+            return sample.memoryPressure
+        case .diskRead:
+            return sample.diskRead
+        case .diskWrite:
+            return sample.diskWrite
+        case .networkDown:
+            return sample.networkDown
+        case .networkUp:
+            return sample.networkUp
+        }
+    }
+
+    private func trimRecentSamples(referenceTimestamp: Int64) {
+        let threshold = referenceTimestamp - Int64(Self.recentRetention)
+        recentSamples.removeAll { $0.ts < threshold }
+
+        let maximumCount = Int(Self.recentRetention) * 2
+        if recentSamples.count > maximumCount {
+            recentSamples.removeFirst(recentSamples.count - maximumCount)
+        }
+    }
+
+    private func flushPendingSamples() {
+        guard !pendingSamples.isEmpty else { return }
+
+        let samples = pendingSamples
+        do {
+            try performTransaction {
+                try insert(samples)
+                try aggregateSamples(covering: samples)
+            }
+            pendingSamples.removeAll(keepingCapacity: true)
+        } catch {
+            pendingSamples.removeAll(keepingCapacity: true)
+            recoverDatabase()
+        }
+    }
+
+    private func insert(_ samples: [SampleRecord]) throws {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        let sql = """
+        INSERT OR REPLACE INTO samples
+            (ts, cpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        for sample in samples {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            sqlite3_bind_int64(statement, 1, sample.ts)
+            bind(sample.cpu, at: 2, in: statement)
+            bind(sample.memory, at: 3, in: statement)
+            bind(sample.memoryPressure, at: 4, in: statement)
+            bind(sample.diskRead, at: 5, in: statement)
+            bind(sample.diskWrite, at: 6, in: statement)
+            bind(sample.networkUp, at: 7, in: statement)
+            bind(sample.networkDown, at: 8, in: statement)
+
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentError()
+            }
+        }
+    }
+
+    private func bind(
+        _ value: Double?,
+        at index: Int32,
+        in statement: OpaquePointer
+    ) {
+        if let value {
+            sqlite3_bind_double(statement, index, value)
+        } else {
+            sqlite3_bind_null(statement, index)
+        }
+    }
+
+    private func aggregateSamples(covering samples: [SampleRecord]) throws {
+        guard let first = samples.map(\.ts).min() else {
+            return
+        }
+
+        let fromMinute = (first / 60) * 60
+        let currentMinute = (Int64(Date().timeIntervalSince1970) / 60) * 60
+        guard fromMinute < currentMinute else { return }
+
+        try aggregateSamples(from: fromMinute, before: currentMinute)
+    }
+
+    private func aggregateSamples(
+        from startTimestamp: Int64? = nil,
+        before endTimestamp: Int64
+    ) throws {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        var sql = """
+        INSERT INTO samples_minute
+            (ts, cpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
+        SELECT
+            (ts / 60) * 60,
+            AVG(cpu),
+            AVG(mem),
+            AVG(mem_pressure),
+            AVG(disk_read),
+            AVG(disk_write),
+            AVG(net_up),
+            AVG(net_down)
+        FROM samples
+        WHERE ts < ?1
+        """
+        if startTimestamp != nil {
+            sql += " AND ts >= ?2"
+        }
+        sql += """
+
+        GROUP BY ts / 60
+        ON CONFLICT(ts) DO UPDATE SET
+            cpu = excluded.cpu,
+            mem = excluded.mem,
+            mem_pressure = excluded.mem_pressure,
+            disk_read = excluded.disk_read,
+            disk_write = excluded.disk_write,
+            net_up = excluded.net_up,
+            net_down = excluded.net_down;
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        sqlite3_bind_int64(statement, 1, endTimestamp)
+        if let startTimestamp {
+            sqlite3_bind_int64(statement, 2, startTimestamp)
+        }
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentError()
+        }
+    }
+
+    private func performMaintenance(now: Date) {
+        guard database != nil else { return }
+
+        let nowTimestamp = Int64(now.timeIntervalSince1970)
+        let currentMinute = (nowTimestamp / 60) * 60
+        let rawCutoff = (
+            Int64(now.addingTimeInterval(-Self.rawRetention).timeIntervalSince1970)
+                / 60
+        ) * 60
+        let minuteCutoff = (
+            Int64(now.addingTimeInterval(-Self.minuteRetention).timeIntervalSince1970)
+                / 60
+        ) * 60
+
+        do {
+            try performTransaction {
+                try aggregateSamples(before: currentMinute)
+                try execute("DELETE FROM samples WHERE ts < \(rawCutoff);")
+                try execute("DELETE FROM samples_minute WHERE ts < \(minuteCutoff);")
+            }
+            try? execute("PRAGMA incremental_vacuum(128);")
+            checkpoint()
+        } catch {
+            recoverDatabase()
+        }
+    }
+
+    private func checkpoint() {
+        guard let database else { return }
+        sqlite3_wal_checkpoint_v2(
+            database,
+            nil,
+            SQLITE_CHECKPOINT_TRUNCATE,
+            nil,
+            nil
+        )
+    }
+
+    private func configureDatabase() -> Bool {
+        do {
+            try openDatabase()
+            try execute("PRAGMA journal_mode = WAL;")
+            try execute("PRAGMA synchronous = NORMAL;")
+            try execute("PRAGMA busy_timeout = 2000;")
+            try execute("PRAGMA wal_autocheckpoint = 256;")
+            try execute("PRAGMA journal_size_limit = 1048576;")
+            try execute("PRAGMA auto_vacuum = INCREMENTAL;")
+            try createSchema()
+
+            guard try scalarText("PRAGMA quick_check;") == "ok" else {
+                throw HistoryStoreError.invalidDatabase
+            }
+            return true
+        } catch {
+            closeDatabase()
+            return false
+        }
+    }
+
+    private func recoverDatabase() {
+        closeDatabase()
+        removeDatabaseFiles()
+        connectionPath = databaseURL.path
+
+        if !configureDatabase() {
+            connectionPath = ":memory:"
+            _ = configureDatabase()
+        }
+    }
+
+    private func openDatabase() throws {
+        var handle: OpaquePointer?
+        let result = connectionPath.withCString { path in
+            sqlite3_open_v2(
+                path,
+                &handle,
+                SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+                nil
+            )
+        }
+
+        guard result == SQLITE_OK, let handle else {
+            if let handle {
+                sqlite3_close(handle)
+            }
+            throw HistoryStoreError.openFailed
+        }
+
+        database = handle
+        sqlite3_extended_result_codes(handle, 1)
+    }
+
+    private func closeDatabase() {
+        if let database {
+            sqlite3_close(database)
+        }
+        database = nil
+    }
+
+    private func removeDatabaseFiles() {
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(
+                at: URL(fileURLWithPath: databaseURL.path + suffix)
+            )
+        }
+    }
+
+    private func createSchema() throws {
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS samples (
+                ts INTEGER PRIMARY KEY,
+                cpu REAL,
+                mem REAL,
+                mem_pressure REAL,
+                disk_read REAL,
+                disk_write REAL,
+                net_up REAL,
+                net_down REAL
+            );
+            """
+        )
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS samples_minute (
+                ts INTEGER PRIMARY KEY,
+                cpu REAL,
+                mem REAL,
+                mem_pressure REAL,
+                disk_read REAL,
+                disk_write REAL,
+                net_up REAL,
+                net_down REAL
+            );
+            """
+        )
+        try ensureColumn(
+            "mem_pressure REAL",
+            in: "samples"
+        )
+        try ensureColumn(
+            "mem_pressure REAL",
+            in: "samples_minute"
+        )
+    }
+
+    private func ensureColumn(
+        _ definition: String,
+        in table: String
+    ) throws {
+        let columnName = definition.split(separator: " ").first.map(String.init) ?? definition
+        let columns = try tableColumns(table)
+        guard !columns.contains(columnName) else { return }
+        try execute("ALTER TABLE \(table) ADD COLUMN \(definition);")
+    }
+
+    private func tableColumns(_ table: String) throws -> Set<String> {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "PRAGMA table_info(\(table));",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var columns: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let text = sqlite3_column_text(statement, 1) else { continue }
+            columns.insert(String(cString: text))
+        }
+        return columns
+    }
+
+    private func execute(_ sql: String) throws {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        var errorMessage: UnsafeMutablePointer<CChar>?
+        let result = sqlite3_exec(database, sql, nil, nil, &errorMessage)
+        if let errorMessage {
+            sqlite3_free(errorMessage)
+        }
+
+        guard result == SQLITE_OK else {
+            throw currentError()
+        }
+    }
+
+    private func scalarText(_ sql: String) throws -> String? {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let text = sqlite3_column_text(statement, 0) else {
+            throw currentError()
+        }
+        return String(cString: text)
+    }
+
+    private func performTransaction(_ body: () throws -> Void) throws {
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            try body()
+            try execute("COMMIT;")
+        } catch {
+            try? execute("ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func currentError() -> HistoryStoreError {
+        guard let database else { return .noDatabase }
+        return .sqlite(message: String(cString: sqlite3_errmsg(database)))
+    }
+
+    private func syncDatabaseQueue<Result>(_ body: () -> Result) -> Result {
+        if DispatchQueue.getSpecific(key: databaseQueueKey) != nil {
+            return body()
+        }
+        return databaseQueue.sync(execute: body)
+    }
+
+    private static func defaultDatabaseURL() -> URL {
+        let applicationSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.homeDirectoryForCurrentUser
+
+        return applicationSupport
+            .appendingPathComponent("StatsBar", isDirectory: true)
+            .appendingPathComponent("history.db")
+    }
+}
+
+private enum HistoryStoreError: Error {
+    case noDatabase
+    case openFailed
+    case invalidDatabase
+    case sqlite(message: String)
+}

@@ -3,6 +3,7 @@ import Foundation
 
 final class SystemMonitor: ObservableObject {
     @Published private(set) var metrics = SystemMetrics()
+    let historyStore: HistoryStore
 
     private let samplingQueue = DispatchQueue(
         label: "com.example.StatsBar.sampling",
@@ -13,14 +14,22 @@ final class SystemMonitor: ObservableObject {
     private let diskSampler = DiskSampler()
     private let networkSampler = NetworkSampler()
     private let processSampler = ProcessSampler()
+    private let sensorSampler = SensorSampler()
 
     private var timer: DispatchSourceTimer?
     private var isProcessSamplingEnabled = false
     private var processSnapshot: [ProcessUsage]?
+    private var sensorSnapshot: SensorUsage?
+    private var lastSensorSampleAt: TimeInterval = 0
+
+    init(historyStore: HistoryStore = HistoryStore()) {
+        self.historyStore = historyStore
+    }
 
     func start() {
         guard timer == nil else { return }
 
+        historyStore.start()
         let timer = DispatchSource.makeTimerSource(queue: samplingQueue)
         timer.schedule(deadline: .now(), repeating: 1.0, leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
@@ -33,6 +42,7 @@ final class SystemMonitor: ObservableObject {
     func stop() {
         timer?.cancel()
         timer = nil
+        historyStore.stop()
     }
 
     func setProcessSamplingEnabled(_ enabled: Bool) {
@@ -47,6 +57,7 @@ final class SystemMonitor: ObservableObject {
     }
 
     private func sample() {
+        let now = Date()
         var processes = processSnapshot ?? []
 
         if isProcessSamplingEnabled {
@@ -61,13 +72,22 @@ final class SystemMonitor: ObservableObject {
             processes = sample.usages
         }
 
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if uptime - lastSensorSampleAt >= 5 {
+            sensorSnapshot = sensorSampler.sample()
+            lastSensorSampleAt = uptime
+        }
+
         let snapshot = SystemMetrics(
             cpu: cpuSampler.sample(),
             memory: memorySampler.sample(),
             disk: diskSampler.sample(),
             network: networkSampler.sample(),
-            processes: processes
+            sensors: sensorSnapshot,
+            processes: processes,
+            sampledAt: now
         )
+        historyStore.record(snapshot)
 
         DispatchQueue.main.async { [weak self] in
             self?.metrics = snapshot

@@ -1,3 +1,4 @@
+import CSMC
 import Foundation
 
 struct SensorUsage {
@@ -6,9 +7,27 @@ struct SensorUsage {
 }
 
 final class SensorSampler {
+    private var smc: OpaquePointer?
+    private var isInitialized = false
+
+    deinit {
+        StatsBarSMCRelease(smc)
+    }
+
     func sample() -> SensorUsage {
-        // Apple Silicon sensor access depends on private IOReport/SPU interfaces.
-        // Keep this sampler in the pipeline so a supported backend can be added later.
-        SensorUsage(temperatureCelsius: nil, fanRPM: nil)
+        if !isInitialized {
+            smc = StatsBarSMCCreate()
+            isInitialized = true
+        }
+
+        guard let smc else {
+            return SensorUsage(temperatureCelsius: nil, fanRPM: nil)
+        }
+
+        var temperature = 0.0
+        let value = StatsBarSMCReadMaxCPUTemperature(smc, &temperature)
+            ? temperature
+            : nil
+        return SensorUsage(temperatureCelsius: value, fanRPM: nil)
     }
 }
