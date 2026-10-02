@@ -412,56 +412,33 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func networkStatusImage(download: String, upload: String) -> NSImage {
-        cachedStatusImage(for: .network, key: "\(download)\n\(upload)") {
+        cachedStatusImage(for: .network, key: "\(upload)\n\(download)") {
             let font = statusFont(for: .network)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: NSColor.black
             ]
-            let top = "↓\(download)" as NSString
-            let bottom = "↑\(upload)" as NSString
+            let top = "↑\(upload)" as NSString
+            let bottom = "↓\(download)" as NSString
             let textWidth = ceil(
                 max(
                     top.size(withAttributes: attributes).width,
                     bottom.size(withAttributes: attributes).width
                 )
             )
-            let iconSize = NSSize(width: 12, height: 12)
-            let iconGap: CGFloat = 3
             let lineHeight: CGFloat = 10
             let imageSize = NSSize(
-                width: iconSize.width + iconGap + textWidth,
+                width: textWidth,
                 height: lineHeight * 2
-            )
-            let symbol = NSImage(
-                systemSymbolName: MonitorMetric.network.symbolName,
-                accessibilityDescription: MonitorMetric.network.title
-            )?.withSymbolConfiguration(
-                NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
             )
 
             return templateImage(size: imageSize) { _ in
-                symbol?.draw(
-                    in: NSRect(
-                        x: 0,
-                        y: (imageSize.height - iconSize.height) / 2,
-                        width: iconSize.width,
-                        height: iconSize.height
-                    ),
-                    from: .zero,
-                    operation: .sourceOver,
-                    fraction: 1,
-                    respectFlipped: false,
-                    hints: nil
-                )
-
-                let textX = iconSize.width + iconGap
                 top.draw(
-                    at: NSPoint(x: textX, y: lineHeight),
+                    at: NSPoint(x: 0, y: lineHeight),
                     withAttributes: attributes
                 )
                 bottom.draw(
-                    at: NSPoint(x: textX, y: 0),
+                    at: NSPoint(x: 0, y: 0),
                     withAttributes: attributes
                 )
                 return true
@@ -568,7 +545,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func statusContentWidth(for _: MonitorMetric) -> CGFloat {
-        50
+        30
     }
 
     private func statusFont(for metric: MonitorMetric) -> NSFont {
