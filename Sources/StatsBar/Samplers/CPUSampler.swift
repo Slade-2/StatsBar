@@ -53,6 +53,8 @@ final class CPUSampler {
         guard let previousTicks, previousTicks.count == states.count else {
             return CPUUsage(
                 total: 0,
+                user: 0,
+                system: 0,
                 cores: states.indices.map { CPUCoreUsage(id: $0, usage: 0) }
             )
         }
@@ -68,9 +70,23 @@ final class CPUSampler {
             let delta = delta(previous: pair.0, current: pair.1)
             return partial + Double(delta.user + delta.system + delta.nice)
         }
+        let userDelta = zip(previousTicks, states).reduce(0.0) { partial, pair in
+            let delta = delta(previous: pair.0, current: pair.1)
+            return partial + Double(delta.user + delta.nice)
+        }
+        let systemDelta = zip(previousTicks, states).reduce(0.0) { partial, pair in
+            partial + Double(delta(previous: pair.0, current: pair.1).system)
+        }
         let totalUsage = totalDelta > 0 ? activeDelta / totalDelta : 0
+        let userUsage = totalDelta > 0 ? userDelta / totalDelta : 0
+        let systemUsage = totalDelta > 0 ? systemDelta / totalDelta : 0
 
-        return CPUUsage(total: totalUsage, cores: coreUsages)
+        return CPUUsage(
+            total: totalUsage,
+            user: min(max(userUsage, 0), 1),
+            system: min(max(systemUsage, 0), 1),
+            cores: coreUsages
+        )
     }
 
     private func usage(previous: TickState, current: TickState) -> Double {

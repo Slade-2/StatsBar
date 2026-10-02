@@ -77,6 +77,24 @@ struct SettingsView: View {
                 .padding(6)
             }
 
+            GroupBox("历史曲线") {
+                HStack {
+                    Text("历史曲线时间范围")
+                    Spacer()
+                    Picker(
+                        "历史曲线时间范围",
+                        selection: binding(\.historyTimeRange)
+                    ) {
+                        ForEach(HistoryTimeRange.allCases) { range in
+                            Text(range.title).tag(range)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                .padding(6)
+            }
+
             HStack {
                 Spacer()
                 Button("恢复默认值") {
@@ -91,7 +109,7 @@ struct SettingsView: View {
             settingsTitle("CPU", subtitle: "配置点击 CPU 图标后显示的区块")
             GroupBox("详情区块") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("总览", isOn: binding(\.cpu.showOverview))
+                    Toggle("总览与历史曲线", isOn: binding(\.cpu.showOverview))
                     Toggle("逐核心使用率", isOn: binding(\.cpu.showCores))
                     Toggle("Top10 CPU 进程", isOn: binding(\.cpu.showTopProcesses))
                 }
@@ -106,7 +124,7 @@ struct SettingsView: View {
             settingsTitle("内存", subtitle: "配置点击内存图标后显示的区块")
             GroupBox("详情区块") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("使用总览", isOn: binding(\.memory.showOverview))
+                    Toggle("总览与历史曲线", isOn: binding(\.memory.showOverview))
                     Toggle("活跃、联动、压缩、空闲分类", isOn: binding(\.memory.showBreakdown))
                     Toggle("Top10 内存进程", isOn: binding(\.memory.showTopProcesses))
                 }
@@ -121,9 +139,7 @@ struct SettingsView: View {
             settingsTitle("硬盘", subtitle: "配置点击硬盘图标后显示的区块")
             GroupBox("详情区块") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("容量使用率", isOn: binding(\.disk.showCapacity))
-                    Toggle("读取速率", isOn: binding(\.disk.showReadRate))
-                    Toggle("写入速率", isOn: binding(\.disk.showWriteRate))
+                    Toggle("总览与历史曲线", isOn: binding(\.disk.showOverview))
                 }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,8 +152,7 @@ struct SettingsView: View {
             settingsTitle("网络", subtitle: "配置点击网络图标后显示的区块")
             GroupBox("详情区块") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("下载速率", isOn: binding(\.network.showDownloadRate))
-                    Toggle("上传速率", isOn: binding(\.network.showUploadRate))
+                    Toggle("总览与历史曲线", isOn: binding(\.network.showOverview))
                 }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)

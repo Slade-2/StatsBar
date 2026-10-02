@@ -7,7 +7,15 @@ struct CPUCoreUsage: Identifiable {
 
 struct CPUUsage {
     let total: Double
+    let user: Double
+    let system: Double
     let cores: [CPUCoreUsage]
+}
+
+enum KernelMemoryPressureLevel {
+    case normal
+    case warning
+    case critical
 }
 
 struct MemoryUsage {
@@ -17,10 +25,17 @@ struct MemoryUsage {
     let wiredBytes: UInt64
     let compressedBytes: UInt64
     let freeBytes: UInt64
+    let inactiveBytes: UInt64
+    let pressure: Double
+    let kernelPressureLevel: KernelMemoryPressureLevel?
 
     var usage: Double {
         guard totalBytes > 0 else { return 0 }
         return min(max(Double(usedBytes) / Double(totalBytes), 0), 1)
+    }
+
+    var availableBytes: UInt64 {
+        freeBytes + inactiveBytes
     }
 }
 
@@ -55,6 +70,7 @@ struct SystemMetrics {
     var memory: MemoryUsage?
     var disk: DiskUsage?
     var network: NetworkUsage?
+    var sensors: SensorUsage?
     var processes: [ProcessUsage] = []
     var sampledAt = Date()
 }

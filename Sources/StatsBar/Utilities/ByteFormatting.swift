@@ -64,6 +64,22 @@ enum ByteFormatting {
         )
     }
 
+    static func percentageDecimal(_ value: Double) -> String {
+        String(
+            format: "%.1f%%",
+            locale: Locale(identifier: "en_US_POSIX"),
+            min(max(value, 0), 1) * 100
+        )
+    }
+
+    static func gigabytes(_ bytes: UInt64) -> String {
+        String(
+            format: "%.2f GB",
+            locale: Locale(identifier: "en_US_POSIX"),
+            Double(bytes) / 1_073_741_824
+        )
+    }
+
     static func processPercentage(_ value: Double) -> String {
         String(
             format: "%.1f%%",

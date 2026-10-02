@@ -27,8 +27,20 @@ final class MemorySampler {
         let wired = UInt64(statistics.wire_count) * pageSize
         let compressed = UInt64(statistics.compressor_page_count) * pageSize
         let free = UInt64(statistics.free_count) * pageSize
+        let inactive = UInt64(statistics.inactive_count) * pageSize
         let speculative = UInt64(statistics.speculative_count) * pageSize
         let used = min(active + wired + compressed + speculative, totalBytes)
+        let totalPages = max(Double(totalBytes / pageSize), 1)
+        let pressure = min(
+            max(
+                (
+                    Double(statistics.wire_count)
+                        + Double(statistics.compressor_page_count)
+                ) / totalPages,
+                0
+            ),
+            1
+        )
 
         return MemoryUsage(
             totalBytes: totalBytes,
@@ -36,7 +48,10 @@ final class MemorySampler {
             activeBytes: active,
             wiredBytes: wired,
             compressedBytes: compressed,
-            freeBytes: free
+            freeBytes: free,
+            inactiveBytes: inactive,
+            pressure: pressure,
+            kernelPressureLevel: kernelPressureLevel()
         )
     }
 
@@ -47,5 +62,29 @@ final class MemorySampler {
             sysctlbyname("hw.memsize", pointer, &size, nil, 0)
         }
         return result == 0 ? value : nil
+    }
+
+    private func kernelPressureLevel() -> KernelMemoryPressureLevel? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let result = withUnsafeMutablePointer(to: &value) { pointer in
+            sysctlbyname(
+                "kern.memorystatus_vm_pressure_level",
+                pointer,
+                &size,
+                nil,
+                0
+            )
+        }
+
+        guard result == 0 else { return nil }
+        switch value {
+        case 4...:
+            return .critical
+        case 2...:
+            return .warning
+        default:
+            return .normal
+        }
     }
 }
