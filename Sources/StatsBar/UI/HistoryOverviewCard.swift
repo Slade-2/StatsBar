@@ -53,7 +53,7 @@ struct HistoryOverviewCard: View {
             updatePressureBand()
             appendLiveSample(for: timeRange)
         }
-        .onChange(of: timeRange) { newValue in
+        .onChange(of: timeRange) { _, newValue in
             hoveredState = nil
             loadHistory(for: newValue)
             appendLiveSample(for: newValue)
@@ -192,41 +192,43 @@ struct HistoryOverviewCard: View {
         proxy: ChartProxy,
         geometry: GeometryProxy
     ) -> some View {
-        let plotFrame = geometry[proxy.plotAreaFrame]
+        if let plotFrameAnchor = proxy.plotFrame {
+            let plotFrame = geometry[plotFrameAnchor]
 
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(Color.clear)
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let location):
-                        guard plotFrame.contains(location),
-                              let date = proxy.value(
-                                  atX: location.x - plotFrame.minX,
-                                  as: Date.self
-                              ) else {
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            guard plotFrame.contains(location),
+                                  let date = proxy.value(
+                                      atX: location.x - plotFrame.minX,
+                                      as: Date.self
+                                  ) else {
+                                hoveredState = nil
+                                return
+                            }
+                            hoveredState = nearestHoverState(to: date)
+                        case .ended:
                             hoveredState = nil
-                            return
                         }
-                        hoveredState = nearestHoverState(to: date)
-                    case .ended:
-                        hoveredState = nil
                     }
-                }
 
-            if let hoveredState {
-                hoveredTooltip(hoveredState)
-                    .frame(width: Self.tooltipWidth, alignment: .leading)
-                    .allowsHitTesting(false)
-                    .offset(
-                        x: tooltipOffsetX(
-                            for: hoveredState,
-                            proxy: proxy,
-                            plotFrame: plotFrame
-                        ),
-                        y: 6
-                    )
+                if let hoveredState {
+                    hoveredTooltip(hoveredState)
+                        .frame(width: Self.tooltipWidth, alignment: .leading)
+                        .allowsHitTesting(false)
+                        .offset(
+                            x: tooltipOffsetX(
+                                for: hoveredState,
+                                proxy: proxy,
+                                plotFrame: plotFrame
+                            ),
+                            y: 6
+                        )
+                }
             }
         }
     }

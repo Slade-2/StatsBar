@@ -208,3 +208,38 @@
 - 新增 `README.md`，记录环境要求、构建命令和 `.app` 打包命令。
 - 在仓库内使用 GitHub noreply 邮箱配置提交身份，不修改全局 Git 身份。
 - 创建 `main` 分支和初始提交，并推送到私人仓库 `StatsBar`。
+
+## 内置径向启动器（2026-10-04，分支 codex/radial-launcher）
+
+### 功能
+
+- 以 QuickRing（MIT）为底子移植圆环菜单，语义改为启动器：启动器条目由用户固定，不再列出正在运行的应用。
+- 按住 ⌥Tab 在鼠标位置弹出 3000×3000 的 borderless、nonactivating Panel，`.popUpMenu` level，`orderFrontRegardless`；悬停扇形高亮并在中央显示图标与名称，松开后启动 hovered 条目，无 hover 时直接隐藏。
+- 数据模型 `PinnedLaunchItem`（`id: UUID`、`name`、`kind`）支持 `.app(bookmark: Data)` 与 `.web(url: URL)`；应用用 security-scoped bookmark 保存，移动或改名后仍可启动，图标运行时通过 `NSWorkspace.icon(forFile:)` 获取；网页使用系统 globe 图标。
+- 启动逻辑：应用走 `NSWorkspace.openApplication`（启动前 `startAccessingSecurityScopedResource`），网页走 `NSWorkspace.open(url)`。
+- `AppSettings` 新增 `radialLauncher: { enabled, pinnedItems }`，schema 版本 1 → 2，旧数据迁移为 `enabled: true`、空列表并回写新版本；条目上限 12，超出在 `normalized()` 截断。
+- 设置新增“径向菜单”区：总开关、条目列表（图标、内联改名、删除、路径/URL 副标题）、`添加应用`（NSOpenPanel 从 /Applications 选择 .app）、`添加网页`（名称 + URL sheet，缺 scheme 自动补 `https://`）、`n/12` 计数与满额禁用。
+- 热键 v1 固定 ⌥Tab，不做自定义；设置开关切换时立即注册或注销 Carbon 热键，未申请辅助功能权限。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Launcher/`：`RadialLauncherMath.swift`（QuickRingMath 改名，含 `PieSliceShape`）、`RadialLauncherPanel.swift`（`RadialLauncherPanel` / `RadialLauncherPanelController`）、`RadialLauncherMenuView.swift`（`onContinuousHover` + `activeIndex`，outerRadius 传 9999 实现无限追踪）、`RadialLauncherStore.swift`（`@Published` pinned 条目与 `hoveredItem`、图标解析与启动逻辑）、`PinnedLaunchItem.swift`。
+- 不复制 QuickRingApp：热键注册放进现有 `AppDelegate`，通过 `settingsStore.$settings.map(\.radialLauncher.enabled)` 订阅开关，`HotKey(key: .tab, modifiers: [.option])` 的 keyDown → show、keyUp → 启动并隐藏；Carbon 回调在主线程，使用 `MainActor.assumeIsolated` 进入主 actor。
+- `Package.swift` 最低版本升到 macOS 14（`.onContinuousHover` 要求），新增依赖 `soffes/HotKey` 0.2.1（`Package.resolved` 一并提交）。
+- 每次 `show()` 先 `store.refresh()` 从设置重读 pinned 列表，空列表时环内显示“去设置里添加应用/网页”。
+
+### 遇到的问题
+
+- 平台最低版本升到 14 后，`HistoryOverviewCard` 原有的 `onChange(of:perform:)` 与 `ChartProxy.plotAreaFrame` 变成弃用 API，产生编译警告；改为双参数 `onChange` 与 `plotFrame`（可选锚点，空值时不渲染 hover 层），恢复零警告。
+- 委派的环 UI 子代理首次执行被中断且未落盘文件，改由主代理直接实现该三个文件；设置页子代理按接口独立完成并通过构建。
+
+### 验证
+
+- `swift package clean && swift build`：通过，无 warning；`swift build -c release`：通过。
+- `scripts/build-app.sh release`：通过；`codesign --verify --deep --strict build/StatsBar.app`：通过；`LSMinimumSystemVersion = 14.0`。
+- 设置迁移探针：v1 旧快照解码后 `radialLauncher.enabled == true`、列表为空、旧字段保留，并回写 version 2；`PinnedLaunchItem` 关联值枚举 Codable 往返一致；15 条归一化截断到 12 且顺序保持；损坏数据回退默认值。
+- bookmark 探针（/Applications/AlDente.app）：security-scoped bookmark 创建、解析回原路径、`startAccessingSecurityScopedResource` 返回 true、图标与 bundle 可读。
+- 扇形数学探针：4/12 分片下 12 点方向为 index 0、顺时针递增、边界与中心空洞判定正确，且与 `getSliceMath` 绘制角度一致。
+- 离屏渲染核对：空态提示文案、两条目 + hover 蓝色高亮 + 中央预览、设置页布局（开关、条目行、添加按钮、`2/12` 计数）均正常。
+- 新构建二进制启动冒烟测试 8 秒存活、无错误输出后退出；已被用户占用运行的旧实例未受影响。
+- 未自动化验证：真机按住 ⌥Tab 弹出、hover 追踪与松手启动需要人工点验（Carbon 热键 + 无窗口 Panel 无法脚本化）。
