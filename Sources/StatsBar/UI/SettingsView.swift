@@ -8,6 +8,9 @@ struct SettingsView: View {
     @State private var isAddingWebItem = false
     @State private var webItemName = ""
     @State private var webItemURL = ""
+    @State private var isRecordingHotkey = false
+    @State private var hotkeyMonitor: Any?
+    @State private var hotkeyError: String?
 
     var body: some View {
         NavigationSplitView {
@@ -47,12 +50,51 @@ struct SettingsView: View {
 
     private var radialLauncherSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("径向菜单", subtitle: "按住 ⌥Tab 在鼠标处弹出圆环启动器")
+            settingsTitle("径向菜单", subtitle: "按住自定义快捷键在鼠标处弹出圆环启动器")
             GroupBox("开关") {
                 Toggle(
-                    "启用径向菜单（⌥Tab）",
+                    "启用径向菜单",
                     isOn: binding(\.radialLauncher.enabled)
                 )
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            GroupBox("启动快捷键") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("全局快捷键")
+                        Spacer()
+                        Button {
+                            if isRecordingHotkey {
+                                stopHotkeyRecording()
+                            } else {
+                                startHotkeyRecording()
+                            }
+                        } label: {
+                            Text(
+                                isRecordingHotkey
+                                    ? "请按下快捷键…（Esc 取消）"
+                                    : store.settings.radialLauncher.hotkey.displayString
+                            )
+                            .frame(minWidth: 120)
+                        }
+                    }
+
+                    if let hotkeyError {
+                        Text(hotkeyError)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                    } else if let warning = store.settings.radialLauncher.hotkey.conflictWarning {
+                        Text(warning)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    } else if isRecordingHotkey {
+                        Text("需包含 ⌘ 或 ⌃；按 Esc 取消")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -100,6 +142,47 @@ struct SettingsView: View {
         .sheet(isPresented: $isAddingWebItem) {
             webItemSheet
         }
+        .onDisappear {
+            stopHotkeyRecording()
+        }
+    }
+
+    private func startHotkeyRecording() {
+        guard hotkeyMonitor == nil else { return }
+        hotkeyError = nil
+        isRecordingHotkey = true
+        hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handleHotkeyRecording(event)
+            return nil
+        }
+    }
+
+    private func stopHotkeyRecording() {
+        if let hotkeyMonitor {
+            NSEvent.removeMonitor(hotkeyMonitor)
+        }
+        hotkeyMonitor = nil
+        isRecordingHotkey = false
+    }
+
+    private func handleHotkeyRecording(_ event: NSEvent) {
+        if HotkeyConfig.isCancelKey(event.keyCode) {
+            hotkeyError = nil
+            stopHotkeyRecording()
+            return
+        }
+
+        let config = HotkeyConfig.from(event: event)
+        if let message = config.rejectionMessage {
+            hotkeyError = message
+            return
+        }
+
+        store.update { settings in
+            settings.radialLauncher.hotkey = config
+        }
+        hotkeyError = nil
+        stopHotkeyRecording()
     }
 
     private func radialItemRow(_ item: PinnedLaunchItem) -> some View {

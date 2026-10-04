@@ -20,6 +20,25 @@ struct PinnedLaunchItem: Identifiable, Codable, Equatable {
 struct RadialLauncherSettings: Codable, Equatable {
     var enabled = true
     var pinnedItems: [PinnedLaunchItem] = []
+    var hotkey = HotkeyConfig.default
 
     static let maxItemCount = 12
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case pinnedItems
+        case hotkey
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        pinnedItems = try container.decodeIfPresent(
+            [PinnedLaunchItem].self,
+            forKey: .pinnedItems
+        ) ?? []
+        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .default
+    }
 }

@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindowController: SettingsWindowController?
     private var radialPanelController: RadialLauncherPanelController?
     private var radialHotKey: HotKey?
+    private var appliedHotkey: HotkeyConfig?
     private var settingsCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,11 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         radialPanelController = RadialLauncherPanelController(settingsStore: settingsStore)
         settingsCancellable = settingsStore.$settings
-            .map(\.radialLauncher.enabled)
+            .map(\.radialLauncher)
             .removeDuplicates()
-            .sink { [weak self] enabled in
+            .sink { [weak self] radialLauncher in
                 MainActor.assumeIsolated {
-                    self?.setRadialLauncherEnabled(enabled)
+                    self?.applyRadialLauncher(radialLauncher)
                 }
             }
         monitor.start()
@@ -49,16 +50,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.stop()
     }
 
-    /// v1 uses a fixed Option-Tab hot key; pressed shows the ring, released launches.
-    private func setRadialLauncherEnabled(_ enabled: Bool) {
-        guard enabled else {
+    /// Pressed shows the ring, released launches the hovered entry.
+    private func applyRadialLauncher(_ settings: RadialLauncherSettings) {
+        guard settings.enabled else {
             radialHotKey = nil
+            appliedHotkey = nil
             radialPanelController?.hide()
             return
         }
-        guard radialHotKey == nil else { return }
+        guard appliedHotkey != settings.hotkey else { return }
+        applyHotkey(settings.hotkey)
+    }
 
-        let hotKey = HotKey(key: .tab, modifiers: [.option])
+    /// Swaps in a new HotKey instance; the old one unregisters itself on deinit.
+    private func applyHotkey(_ config: HotkeyConfig) {
+        let hotKey = HotKey(
+            carbonKeyCode: config.keyCode,
+            carbonModifiers: config.carbonModifiers
+        )
         hotKey.keyDownHandler = { [weak self] in
             MainActor.assumeIsolated {
                 self?.radialPanelController?.show()
@@ -70,5 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         radialHotKey = hotKey
+        appliedHotkey = config
     }
 }

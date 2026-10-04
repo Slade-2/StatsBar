@@ -195,7 +195,7 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var settings: AppSettings
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 2
+    private static let schemaVersion = 3
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",

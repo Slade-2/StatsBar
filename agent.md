@@ -243,3 +243,34 @@
 - 离屏渲染核对：空态提示文案、两条目 + hover 蓝色高亮 + 中央预览、设置页布局（开关、条目行、添加按钮、`2/12` 计数）均正常。
 - 新构建二进制启动冒烟测试 8 秒存活、无错误输出后退出；已被用户占用运行的旧实例未受影响。
 - 未自动化验证：真机按住 ⌥Tab 弹出、hover 追踪与松手启动需要人工点验（Carbon 热键 + 无窗口 Panel 无法脚本化）。
+
+## 径向启动器自定义全局热键（2026-10-04，分支 codex/radial-launcher）
+
+### 功能
+
+- `RadialLauncherSettings` 新增 `hotkey: HotkeyConfig`，默认 ⌘`；`HotkeyConfig` 保存 Carbon 键码、Carbon 修饰位与显示文本，可 Codable 持久化。
+- 设置页“径向菜单”新增“启动快捷键”一行：按钮显示当前快捷键，点击进入录制态并显示“请按下快捷键…（Esc 取消）”，Esc 取消，按其他键立即保存并重注册。
+- 录制用 `NSEvent.addLocalMonitorForEvents(matching: .keyDown)`，事件一律 `return nil` 吞掉；离开设置分区时自动移除监视器。
+- 硬校验：无修饰键（纯单键）拒收并提示需至少一个修饰键；缺少 ⌘/⌃ 的纯 Option/Shift 组合拒收并提示“macOS Sequoia 起，纯 Option/Shift 的全局热键在其他应用内无效”。拒绝时保持录制态，可继续按其他键。
+- 弱提示（接受但显示橙色小字）：⌘Tab、⌘Space、⌃Tab。
+- displayString 生成：按 ⌃⌥⇧⌘ 顺序拼修饰键 + `charactersIgnoringModifiers`；Tab/Space/方向键/F1–F12 等特殊键用固定名称，取不到字符时回退 `按键#keyCode`。
+- 热键改动立即生效（旧 HotKey 实例释放即 unregister，新实例注册），重启后从 AppSettings 恢复。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Launcher/HotkeyConfig.swift`：模型 + `from(event:)`、`carbonModifiers(from:)`、`displayString`、`isCancelKey`、`rejectionMessage`、`conflictWarning`，修饰位全部用 Carbon 的 `cmdKey` / `optionKey` / `controlKey` / `shiftKey` 常量，键码用 `kVK_*` 常量。
+- `RadialLauncherSettings` 改为手写 `init(from:)`，`hotkey` 用 `decodeIfPresent` 回退默认值；`SettingsStore.schemaVersion` 2 → 3，旧快照迁移后回写新版本。
+- `AppDelegate` 订阅 `settingsStore.$settings.map(\.radialLauncher)`（`removeDuplicates`）：关闭时清空 HotKey 并隐藏面板，开启且配置变化时调用 `applyHotkey(_:)`，直接 `hotKey = HotKey(carbonKeyCode:carbonModifiers:)` 赋新实例，keyDown/keyUp 回调保持不变。
+
+### 遇到的问题
+
+- 修饰位常量只有 Carbon 提供，`NSEvent.ModifierFlags` 需要显式映射，集中在 `HotkeyConfig.carbonModifiers(from:)`，避免散落手写数字。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，无 warning。
+- `scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 探针（合成 `NSEvent.keyEvent`）：⌃⌥T → keyCode 17、修饰位 `controlKey|optionKey`、显示 “⌃⌥T”、接受且无警告；⌥Tab 被拒并给出 Sequoia 文案；无修饰键的 Tab 被拒且提示修饰键；⌘Tab / ⌘Space / ⌃Tab 均产生弱警告；四修饰键顺序为 ⌃⌥⇧⌘；未知键回退 `⌘按键#200`；Tab/Space 显示为 ⇥ / Space；Esc 识别为取消键。
+- 迁移探针：v1（无 radialLauncher）与 v2（有 radialLauncher 无 hotkey）快照均填充默认 ⌘`（keyCode 50、cmdKey），并回写 version 3；`HotkeyConfig` 与 `RadialLauncherSettings` Codable 往返一致。
+- 离屏渲染：设置页“启动快捷键”分组显示当前 ⌃⌥T，布局与原有分组一致。
+- 未自动化验证：真机录制 ⌃⌥T 后老热键失效、新热键在各应用内触发、重启后保持，需要人工点验；另外录制“当前正在生效的那个组合”时会被 Carbon 先截获（系统不会把该按键交给 local monitor），可先换一个组合再录回。真机 ⌥Tab 弹出/hover/松手启动仍待人工点验。
