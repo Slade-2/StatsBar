@@ -336,7 +336,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 updateAccessibility(for: button, metric: metric, value: "CPU \(value)")
             case .memory:
                 let value = metrics.memory.map {
-                    ByteFormatting.percentage($0.usage)
+                    ByteFormatting.percentage($0.pressure)
                 } ?? "--"
                 button.image = metricStatusImage(metric: metric, value: value)
                 updateAccessibility(for: button, metric: metric, value: "内存 \(value)")
