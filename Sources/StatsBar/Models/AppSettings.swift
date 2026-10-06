@@ -122,6 +122,7 @@ struct AppSettings: Codable, Equatable {
     var memory = MemoryDetailSettings()
     var disk = DiskDetailSettings()
     var network = NetworkDetailSettings()
+    var radialLauncher = RadialLauncherSettings()
 
     init() {}
 
@@ -133,6 +134,7 @@ struct AppSettings: Codable, Equatable {
         case memory
         case disk
         case network
+        case radialLauncher
     }
 
     init(from decoder: Decoder) throws {
@@ -165,6 +167,10 @@ struct AppSettings: Codable, Equatable {
             NetworkDetailSettings.self,
             forKey: .network
         ) ?? NetworkDetailSettings()
+        radialLauncher = try container.decodeIfPresent(
+            RadialLauncherSettings.self,
+            forKey: .radialLauncher
+        ) ?? RadialLauncherSettings()
     }
 
     var orderedEnabledMetrics: [MonitorMetric] {
@@ -177,6 +183,9 @@ struct AppSettings: Codable, Equatable {
         if result.enabledMetrics.isEmpty {
             result.enabledMetrics = [.cpu]
         }
+        result.radialLauncher.pinnedItems = Array(
+            result.radialLauncher.pinnedItems.prefix(RadialLauncherSettings.maxItemCount)
+        )
         return result
     }
 }
@@ -186,7 +195,7 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var settings: AppSettings
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 1
+    private static let schemaVersion = 3
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
@@ -204,12 +213,15 @@ final class SettingsStore: ObservableObject {
 
         guard let data = defaults.data(forKey: Self.storageKey),
               let snapshot = try? JSONDecoder().decode(PersistedSettings.self, from: data),
-              snapshot.version == Self.schemaVersion else {
+              snapshot.version <= Self.schemaVersion else {
             settings = AppSettings()
             return
         }
 
         settings = snapshot.settings.normalized()
+        if snapshot.version < Self.schemaVersion {
+            persist()
+        }
     }
 
     func update(_ mutation: (inout AppSettings) -> Void) {
