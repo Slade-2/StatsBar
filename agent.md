@@ -22,6 +22,7 @@
 - 卡片改为左上角 `icon + 指标名` 13pt 标题、右上角 24pt 主数值、下方副指标和图表；CPU 右上角数值下方仅显示小号温度值，并保留 User/System 双列，移除卡片内时间选择器和 Live 标识。
 - 四个卡片均支持鼠标 hover 最近点、垂直参考线和边界内提示卡；10m/1h 显示到秒，6h 显示到分钟，24h 附带日期。
 - 内存卡片显示绿/橙/红压力状态和 3% 颜色迟滞，副指标显示可用内存，曲线改用 `mem_pressure`。
+- 状态栏内存图标改为直接复用采样器 `MemoryUsage.pressure`，显示内存压力百分比；Tooltip 与 Accessibility Value 使用同一数值文本，CPU、硬盘和网络状态栏显示不变。
 - 曲线按采样间隔拆分为独立 segment；睡眠或关机造成长间隔时线和面积自然断开，不跨空白补线。
 - 修复菜单型 `Picker` 选择时间范围后，`NSPopover.transient` 偶尔不再响应外部点击的问题：Popover 展示期间增加应用内鼠标监听，并在应用失活时兜底关闭；状态栏按钮和弹出菜单事件被排除。
 - 状态栏模板图由延迟 drawing handler 改为预生成 bitmap representation，避免网络速率变化时 AppKit 每帧重新 rasterize SF Symbol。
@@ -57,6 +58,7 @@
 - AppleSMC 临时探针读到 CPU 集群最高温度 `97.6℃`；同一时刻 `swift-soc-metrics` 的均值 API 返回 `85.8℃`，确认最大值口径生效。
 - 设置迁移探针确认：旧 Codable 快照缺省为 10 分钟、旧 `history.range.<metric>` key 被清理、新时间范围写入后可重新加载。
 - 离屏渲染核对四张新布局卡片，确认 CPU 温度、User/System 双列、大数值、圆点图例和曲线均正常。
+- 状态栏内存压力值复用弹窗同一 `SystemMetrics.memory.pressure` 数据源，构建通过与弹窗大数值保持一致。
 - 无窗口菜单栏应用的系统 UI 自动化读取不稳定，四张卡片的真实鼠标 hover 仍需人工最终点验；代码路径、提示卡布局和格式化分支已通过编译与离屏渲染核对。
 
 ## 当前任务
