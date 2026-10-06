@@ -274,4 +274,5 @@
 - 迁移探针：v1（无 radialLauncher）与 v2（有 radialLauncher 无 hotkey）快照均填充默认 ⌘`（keyCode 50、cmdKey），并回写 version 3；`HotkeyConfig` 与 `RadialLauncherSettings` Codable 往返一致。
 - 离屏渲染：设置页“启动快捷键”分组显示当前 ⌃⌥T，布局与原有分组一致。
 - 未自动化验证：真机录制 ⌃⌥T 后老热键失效、新热键在各应用内触发、重启后保持，需要人工点验；另外录制“当前正在生效的那个组合”时会被 Carbon 先截获（系统不会把该按键交给 local monitor），可先换一个组合再录回。真机 ⌥Tab 弹出/hover/松手启动仍待人工点验。
-- 用户真机点验通过后，本轮两个提交已推送到远端 `origin/codex/radial-launcher`，未合并 `main`（`main` 仍为 `9029075`）。
+- 用户真机点验通过后，本轮提交已推送到远端 `origin/codex/radial-launcher`。
+- 2026-10-06 用户确认可合并，将 `codex/radial-launcher` 合并回 `main` 并推送；`main` 合入前的内存压力修复（`2a5c54f`）保持不变。
