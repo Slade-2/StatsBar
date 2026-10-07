@@ -48,12 +48,21 @@ enum ByteFormatting {
             unitIndex += 1
         }
 
-        return String(
-            format: "%.1f%@",
-            locale: Locale(identifier: "en_US_POSIX"),
-            value,
-            units[unitIndex]
-        )
+        // Four-character, right-aligned number field. The 99.95 threshold keeps
+        // rounding from spilling into a fifth character ("100.0").
+        let number = value < 99.95
+            ? String(
+                format: "%.1f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                value
+            )
+            : String(
+                format: "%.0f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                value
+            )
+        let padding = String(repeating: " ", count: max(4 - number.count, 0))
+        return padding + number + units[unitIndex]
     }
 
     static func percentage(_ value: Double) -> String {

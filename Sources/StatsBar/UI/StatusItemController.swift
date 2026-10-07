@@ -397,7 +397,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 .font: font,
                 .foregroundColor: NSColor.black
             ]
-            let text = value as NSString
+            let text = paddedStatusPercentage(value) as NSString
             let textSize = text.size(withAttributes: attributes)
             let iconSize = NSSize(width: 13, height: 13)
             let iconGap: CGFloat = 3
@@ -445,7 +445,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 .font: font,
                 .foregroundColor: NSColor.black
             ]
-            let text = "\(cpu)  \(gpu)" as NSString
+            let text = "\(paddedStatusPercentage(cpu))  \(paddedStatusPercentage(gpu))" as NSString
             let iconSize = NSSize(width: 13, height: 13)
             let iconGap: CGFloat = 3
             let textSize = text.size(withAttributes: attributes)
@@ -644,17 +644,36 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         case .memory, .disk:
             text = "100%"
         case .network:
-            text = "↑1000.0"
+            text = "↑1023K"
         }
         return 13 + 3 + ceil(
             (text as NSString).size(withAttributes: [.font: font]).width
         )
     }
 
+    /// Leading pad that is exactly as wide as a digit, so one- and two-digit
+    /// percentages share the same width.
+    private static let statusPercentagePadding: String = {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let figureSpaceWidth = ("\u{2007}" as NSString)
+            .size(withAttributes: [.font: font]).width
+        return abs(figureSpaceWidth - digitWidth) < 0.01 ? "\u{2007}" : " "
+    }()
+
+    /// Pads `9%` to `" 9%"` so the value keeps a two-digit field; `100%` and
+    /// non-percentage placeholders are returned unchanged.
+    private func paddedStatusPercentage(_ text: String) -> String {
+        guard text.hasSuffix("%") else { return text }
+        let digits = text.dropLast()
+        guard digits.count < 2 else { return text }
+        return Self.statusPercentagePadding + text
+    }
+
     private func statusFont(for metric: MonitorMetric) -> NSFont {
         switch metric {
         case .network:
-            return .monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+            return .monospacedSystemFont(ofSize: 9, weight: .medium)
         case .cpu, .memory, .disk:
             return .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         }
