@@ -453,3 +453,9 @@
 - 拼版离屏渲染：`9%` 与 `23%`、合并项两种取值、五组网络样例（含 `↑12.3M/↓1000K`）并排宽度一致、无跳动，网络保持上下两行。
 - 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.3% CPU / 99MB RSS，与上一轮同口径（4.4% / 99MB）持平；`nettop` 进程数 0。
 - 未自动化验证：真机菜单栏观察（状态栏按钮无法离屏截图、本机 screencapture 无权限），建议人工确认 9%↔10%、几 KB↔几百 KB 波动时各项无位移。
+
+## 合并回 main（2026-10-07）
+
+- 用户确认状态栏数值定宽版本通过，将 `codex/gpu-monitor` 合并回 `main`（merge commit `d04a2db`）并推送远端。
+- 合并内容：GPU 监控（`goodolclint/swift-soc-metrics`）、CPU+GPU 合并状态栏项（内容宽度 + 数值定宽、与内存/硬盘同字号）、CPU 弹窗圆环卡与 GPU 历史曲线卡、磁盘/网络 Top10 进程卡（网络含缓存优先与 nettop 生命周期管理）、每张卡片独立开关与排序。
+- 合并后在 `main` 重新执行 `swift build` / `swift build -c release`：通过且 0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过，并用 main 构建替换本机运行实例。
