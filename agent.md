@@ -486,3 +486,8 @@
 - 动画仅作用于弧线；中心文本没有动画修饰符，仍按新采样值直接更新。
 - 新 Release `.app` 空闲稳态采样约 3.5% CPU / 45MB RSS，未观察到常驻资源增长；弹窗关闭时动画已随内容释放。
 - 未自动化验证：菜单栏 Popover 的整体鼠标打开/关闭观感仍需人工点验；圆环视图本身已通过真实源码帧级渲染验证。
+
+## 合并回 main（2026-10-07）
+
+- 用户确认后将 `codex/ring-animation` 以 `--no-ff` 合并到 `main`，merge commit `43d6a97`，并推送到 `origin/main`。
+- 已删除本地和远端的 `codex/ring-animation` 分支。
