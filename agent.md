@@ -459,3 +459,30 @@
 - 用户确认状态栏数值定宽版本通过，将 `codex/gpu-monitor` 合并回 `main`（merge commit `d04a2db`）并推送远端。
 - 合并内容：GPU 监控（`goodolclint/swift-soc-metrics`）、CPU+GPU 合并状态栏项（内容宽度 + 数值定宽、与内存/硬盘同字号）、CPU 弹窗圆环卡与 GPU 历史曲线卡、磁盘/网络 Top10 进程卡（网络含缓存优先与 nettop 生命周期管理）、每张卡片独立开关与排序。
 - 合并后在 `main` 重新执行 `swift build` / `swift build -c release`：通过且 0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过，并用 main 构建替换本机运行实例。
+
+## CPU/GPU 圆环过渡动画（2026-10-07，分支 codex/ring-animation）
+
+### 功能
+
+- CPU、GPU 圆环弧线的 `trim` 值变化时使用 0.5 秒 `easeInOut` 过渡，使用率波动不再直接跳到新值。
+- 温度、频率等环心文本继续直接更新，不参与补间。
+- 动画修饰符只挂在进度弧线上，圆环视图 identity 保持不变。
+
+### 实现方式
+
+- 在 `Sources/StatsBar/UI/RingGaugeCard.swift` 的 `Circle().trim(...).stroke(...).rotationEffect(...)` 链末添加 `.animation(.easeInOut(duration: 0.5), value: usage)`。
+- 0.5 秒小于 CPU 1 秒、GPU 5 秒采样间隔；Popover 关闭时 `StatusItemController.popoverDidClose` 会释放 `NSPopover` 和 hosting controller，动画状态随视图销毁。
+
+### 遇到的问题
+
+- 状态栏应用为 `LSUIElement`，Computer Use 无法绑定无普通窗口的 StatusItem/Popover；因此用仓库真实 `RingGaugeCard.swift` 编译临时宿主进行帧级渲染观察。
+- 临时宿主最初直接以默认 Swift 工具链目标构建，低于本机 macOS 时 LaunchServices 拒绝打开；改用 14.0 deployment target 后完成观察。临时源码与宿主均已删除，不进入最终改动。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning。
+- `scripts/build-app.sh release` + `codesign --verify --deep --strict build/StatsBar.app`：通过。
+- 真机帧级渲染：临时宿主加载真实圆环视图，CPU 目标值从 85% 切到 30% 时连续捕获到多档中间弧长，弧线平滑从长弧过渡到短弧；同帧 GPU 固定 50% 的圆环保持不变，确认视图未被重建。
+- 动画仅作用于弧线；中心文本没有动画修饰符，仍按新采样值直接更新。
+- 新 Release `.app` 空闲稳态采样约 3.5% CPU / 45MB RSS，未观察到常驻资源增长；弹窗关闭时动画已随内容释放。
+- 未自动化验证：菜单栏 Popover 的整体鼠标打开/关闭观感仍需人工点验；圆环视图本身已通过真实源码帧级渲染验证。

@@ -74,6 +74,7 @@ private struct RingGauge: View {
                     )
                 )
                 .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.5), value: usage)
 
             VStack(spacing: 2) {
                 Text(title)
