@@ -285,3 +285,33 @@
 - 本地打包：执行 `bash scripts/build-app.sh release`，成功生成 `build/StatsBar.app`，`codesign --verify --deep --strict` 通过。
 - 重新运行：结束旧进程 PID `91609`，启动新构建 PID `92920`；启动后进程持续存活并正常提供菜单栏功能。
 - 本轮只执行拉取、Release 打包和进程替换，未修改业务代码。
+
+## 径向菜单网页书签图标（2026-10-06，分支 codex/radial-launcher）
+
+### 功能
+
+- `PinnedLaunchItem` 新增可选 `customIconName: String?`，沿用现有 Codable 快照；旧快照缺少该字段时解码为 `nil`，无需迁移版本。
+- 新增 `LauncherIconStore`：自动 favicon 缓存位于 `~/Library/Application Support/StatsBar/icons/favicons/<safe-host>.png`，自定义图标位于 `~/Library/Application Support/StatsBar/icons/custom/<item-id>.png`；host 小写并替换非 ASCII 字母数字、点、连字符、下划线。
+- 新增 `FaviconService`：URLSession 以桌面浏览器 User-Agent、10 秒超时抓取页面；按 `apple-touch-icon`（多个 sizes 取最大）、`rel=icon`（跳过 SVG）、`{scheme}://{host}/favicon.ico` 的优先级解析和下载，相对 href 按页面 URL 解析，校验为有效 NSImage 后转 PNG 原子写入；同 host 请求合并，失败静默。
+- 设置页 URL 条目显示当前图标缩略图，新增内联网址编辑、`自定图标…`、`恢复自动`；添加或修改网址后后台刷新 favicon，失败显示灰色“未获取到图标”，自定图标保存后立即覆盖显示，删除条目或恢复默认值时清理自定义图标文件。
+- 圆环渲染统一使用 favicon 缓存或自定义 PNG，优先级为自定义 > favicon > 默认 globe；网页图标按尺寸做连续圆角裁剪，应用图标保持原系统形状。每次弹出圆环重新解析磁盘图标，确保设置中的覆盖立即生效。
+
+### 实现方式
+
+- favicon 的网络、HTML 解析和 PNG 转换在 `Task.detached(priority: .utility)` 后台执行；设置页 `Task`/`taskGroup` 只负责并发发起和主线程更新状态。
+- HTML 使用 `NSRegularExpression` 解析 `<link>` 标签及属性，避免引入第三方依赖；候选 URL 去重后逐个尝试，全部失败返回 `false`，缓存文件在重启后直接读取。
+- 自定图标使用 `NSOpenPanel`（`.image`）读取，经 `NSImage`、`TIFF`、`NSBitmapImageRep` 转 PNG；`customIconName` 只作为启用标记，实际文件名始终由 item UUID 推导。
+
+### 遇到的问题
+
+- 初次探针对相对 `href` 的预期写错，实际按页面 URL 正确解析为 `/news/touch-180.png`；修正探针后确认逻辑无问题。
+- 并行子代理曾直接改动设置页和圆环缓存，已中断代理并人工逐段审查；新增的 URL 内联编辑正好补齐“修改 URL 后重新获取”，予以保留。
+
+### 验证
+
+- `swift package clean && swift build`：通过，无 warning；`swift build -c release`：通过，无 warning。
+- `scripts/build-app.sh release`：通过；`codesign --verify --deep --strict build/StatsBar.app`：通过；`LSUIElement = true`、`LSMinimumSystemVersion = 14.0`。
+- 独立 favicon 探针：验证 apple 多尺寸取最大、apple 优先于普通 icon、跳过 SVG、相对/协议相对 href、fallback；真实抓取 `www.apple.com`、`www.wikipedia.org` 并生成可读取 PNG；`nonexistent.invalid` 静默返回 false；自定义 PNG 覆盖、删除后回退、旧 JSON 缺字段解码均通过。
+- 圆环 store 探针：缓存 favicon → 保存自定图标 → `refresh()` 后图标变化 → 删除自定义并刷新 → 精确回到 favicon，确认缓存失效和优先级正确。
+- Release `.app` 启动冒烟：签名进程稳定运行；稳态 `phys_footprint` 约 41 MB、CPU 约 2.3%，峰值约 102 MB 后回落，无持续增长。
+- 未自动化验证：设置窗口行的实际鼠标布局、NSOpenPanel 人工选图后的真实圆环视觉，以及断网重启后从磁盘读取 favicon 的人工点验；代码路径、缓存文件和圆环 store 行为已用探针覆盖。
