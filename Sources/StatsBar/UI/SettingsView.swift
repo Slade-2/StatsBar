@@ -651,58 +651,153 @@ struct SettingsView: View {
 
     private var cpuSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("CPU", subtitle: "配置点击 CPU 图标后显示的区块")
-            GroupBox("详情区块") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("总览与历史曲线", isOn: binding(\.cpu.showOverview))
-                    Toggle("逐核心使用率", isOn: binding(\.cpu.showCores))
-                    Toggle("Top10 CPU 进程", isOn: binding(\.cpu.showTopProcesses))
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            settingsTitle("CPU", subtitle: "配置点击 CPU 图标后显示的卡片与顺序")
+            GroupBox("详情卡片") {
+                detailCardList(
+                    cards: store.settings.cpu.cards,
+                    setVisible: { card, visible in
+                        store.updateCards(\.cpu.cards) {
+                            $0.setVisible(visible, for: card)
+                        }
+                    },
+                    move: { card, offset in
+                        store.updateCards(\.cpu.cards) {
+                            $0.move(card, by: offset)
+                        }
+                    }
+                )
             }
         }
     }
 
     private var memorySettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("内存", subtitle: "配置点击内存图标后显示的区块")
-            GroupBox("详情区块") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("总览与历史曲线", isOn: binding(\.memory.showOverview))
-                    Toggle("活跃、联动、压缩、空闲分类", isOn: binding(\.memory.showBreakdown))
-                    Toggle("Top10 内存进程", isOn: binding(\.memory.showTopProcesses))
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            settingsTitle("内存", subtitle: "配置点击内存图标后显示的卡片与顺序")
+            GroupBox("详情卡片") {
+                detailCardList(
+                    cards: store.settings.memory.cards,
+                    setVisible: { card, visible in
+                        store.updateCards(\.memory.cards) {
+                            $0.setVisible(visible, for: card)
+                        }
+                    },
+                    move: { card, offset in
+                        store.updateCards(\.memory.cards) {
+                            $0.move(card, by: offset)
+                        }
+                    }
+                )
             }
         }
     }
 
     private var diskSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("硬盘", subtitle: "配置点击硬盘图标后显示的区块")
-            GroupBox("详情区块") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("总览与历史曲线", isOn: binding(\.disk.showOverview))
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            settingsTitle("硬盘", subtitle: "配置点击硬盘图标后显示的卡片与顺序")
+            GroupBox("详情卡片") {
+                detailCardList(
+                    cards: store.settings.disk.cards,
+                    setVisible: { card, visible in
+                        store.updateCards(\.disk.cards) {
+                            $0.setVisible(visible, for: card)
+                        }
+                    },
+                    move: { card, offset in
+                        store.updateCards(\.disk.cards) {
+                            $0.move(card, by: offset)
+                        }
+                    }
+                )
             }
         }
     }
 
     private var networkSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("网络", subtitle: "配置点击网络图标后显示的区块")
-            GroupBox("详情区块") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("总览与历史曲线", isOn: binding(\.network.showOverview))
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            settingsTitle("网络", subtitle: "配置点击网络图标后显示的卡片与顺序")
+            GroupBox("详情卡片") {
+                detailCardList(
+                    cards: store.settings.network.cards,
+                    setVisible: { card, visible in
+                        store.updateCards(\.network.cards) {
+                            $0.setVisible(visible, for: card)
+                        }
+                    },
+                    move: { card, offset in
+                        store.updateCards(\.network.cards) {
+                            $0.move(card, by: offset)
+                        }
+                    }
+                )
             }
         }
+    }
+
+    private func detailCardList<Card: DetailCard>(
+        cards: CardPreferences<Card>,
+        setVisible: @escaping (Card, Bool) -> Void,
+        move: @escaping (Card, Int) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(cards.entries.enumerated()), id: \.element.id) { index, entry in
+                if let card = Card(rawValue: entry.id) {
+                    detailCardRow(
+                        card: card,
+                        isFirst: index == 0,
+                        isLast: index == cards.entries.count - 1,
+                        isVisible: entry.visible,
+                        canHide: !(entry.visible && cards.visibleCount <= 1),
+                        setVisible: setVisible,
+                        move: move
+                    )
+                }
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detailCardRow<Card: DetailCard>(
+        card: Card,
+        isFirst: Bool,
+        isLast: Bool,
+        isVisible: Bool,
+        canHide: Bool,
+        setVisible: @escaping (Card, Bool) -> Void,
+        move: @escaping (Card, Int) -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(card.title)
+            Spacer(minLength: 8)
+            Button {
+                move(card, -1)
+            } label: {
+                Image(systemName: "arrow.up")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isFirst)
+            .help("上移")
+            Button {
+                move(card, 1)
+            } label: {
+                Image(systemName: "arrow.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isLast)
+            .help("下移")
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { isVisible },
+                    set: { setVisible(card, $0) }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .disabled(!canHide)
+            .help(canHide ? "显示或隐藏卡片" : "每个弹窗至少保留一张卡片")
+        }
+        .padding(.vertical, 2)
     }
 
     private func settingsTitle(_ title: String, subtitle: String) -> some View {

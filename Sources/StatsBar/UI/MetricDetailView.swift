@@ -41,59 +41,92 @@ struct MetricDetailView: View {
 
     @ViewBuilder
     private var cpuContent: some View {
-        let settings = settingsStore.settings.cpu
+        let cards = settingsStore.settings.cpu.cards
 
-        ringGaugeCard
-        if settings.showOverview, popoverState.visibleMetric == metric {
-            historyOverviewCard(.cpu)
-            historyOverviewCard(.gpu)
-        }
-        if settings.showCores {
-            cpuCoresCard
-        }
-        if settings.showTopProcesses {
-            processListCard(.cpu)
+        if cards.visibleCards.isEmpty {
+            emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .ring:
+                    ringGaugeCard
+                case .cpuHistory:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.cpu)
+                    }
+                case .gpuHistory:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.gpu)
+                    }
+                case .cores:
+                    cpuCoresCard
+                case .topProcesses:
+                    processListCard(.cpu)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var memoryContent: some View {
-        let settings = settingsStore.settings.memory
-        let hasContent = settings.showOverview || settings.showBreakdown || settings.showTopProcesses
+        let cards = settingsStore.settings.memory.cards
 
-        if hasContent {
-            if settings.showOverview, popoverState.visibleMetric == metric {
-                historyOverviewCard(.memory)
-            }
-            if settings.showBreakdown {
-                memoryBreakdownCard
-            }
-            if settings.showTopProcesses {
-                processListCard(.memory)
-            }
-        } else {
+        if cards.visibleCards.isEmpty {
             emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.memory)
+                    }
+                case .breakdown:
+                    memoryBreakdownCard
+                case .topProcesses:
+                    processListCard(.memory)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var diskContent: some View {
-        let settings = settingsStore.settings.disk
+        let cards = settingsStore.settings.disk.cards
 
-        if settings.showOverview, popoverState.visibleMetric == metric {
-            historyOverviewCard(.disk)
+        if cards.visibleCards.isEmpty {
+            emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.disk)
+                    }
+                case .topProcesses:
+                    processListCard(.disk)
+                }
+            }
         }
-        processListCard(.disk)
     }
 
     @ViewBuilder
     private var networkContent: some View {
-        let settings = settingsStore.settings.network
+        let cards = settingsStore.settings.network.cards
 
-        if settings.showOverview, popoverState.visibleMetric == metric {
-            historyOverviewCard(.network)
+        if cards.visibleCards.isEmpty {
+            emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.network)
+                    }
+                case .topProcesses:
+                    networkProcessCard
+                }
+            }
         }
-        networkProcessCard
     }
 
     private func historyOverviewCard(_ metric: HistoryCardMetric) -> some View {
@@ -352,12 +385,12 @@ struct MetricDetailView: View {
         card(
             title: "Top10 网络进程",
             systemImage: "list.number",
-            summaryLabel: nil,
+            summaryLabel: monitor.networkProcessesAreLive ? nil : "更新中…",
             summaryValue: nil
         ) {
             let rows = rankedNetworkProcesses(monitor.networkProcesses)
             if rows.isEmpty {
-                Text("暂无数据")
+                Text(monitor.networkProcessesAreLive ? "暂无数据" : "更新中…")
                     .font(secondaryFont)
                     .foregroundStyle(.secondary)
             } else {

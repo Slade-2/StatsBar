@@ -358,3 +358,39 @@
 - nettop 生命周期 probe（直接编译真实 sampler）：采样中 `pgrep -P <pid>` 可见 `nettop` 子进程 → `stop()` 后子进程为空且列表回调清空 → 重复 `stop()` / 再次 `start()`+`stop()` 均无残留；应用运行且弹窗关闭时全机 `nettop` 进程数为 0。
 - 常驻资源同口径对照（同机、同一时段各 45–50s）：裸二进制直跑 基线 2.2% → 本轮 2.3%；`open` 启动 .app 基线 5.2% → 本轮 4.4%；RSS 基线约 98MB、本轮约 102MB。弹窗关闭时无 nettop 子进程，未观察到常驻 CPU/内存增长。
 - 未自动化验证：GPU 数值/温度与 iStat Menus 的逐项人工对照（数据源同为 IOReport + SMC，温度口径为 `Tg*` 传感器均值，已做空载/负载量级核对）；真机点开菜单栏项与弹窗的鼠标交互、hover 视觉仍建议人工点验一次。
+
+## 状态栏合并项收窄、网络 Top10 缓存与卡片开关/排序（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- CPU+GPU 合并项宽度从按最大值实测的 93pt 改为固定 `NSStatusItem.length = 50pt`，用户设置的图标间距照常叠加（本机间距 12pt，实际 62pt）；12pt 位图交由状态栏按钮等比缩小到项宽，常用数值与 `100%  100%` 都完整显示、无裁切，有效字号约 6.5pt。
+- 网络 Top10“缓存优先”：打开弹窗先渲染内存中的上次快照并显示 subtle 的“更新中…”，首个 live 采样到达后无缝替换；快照（按下载+上传排序取前 20）持久化到 UserDefaults，冷启动后首次打开即可显示；nettop 仍仅弹窗打开时启动、关闭即 kill。
+- 每张卡片独立开关：CPU（圆环卡片 / CPU 历史曲线 / GPU 历史曲线 / 核心使用率 / Top10 CPU 进程）、内存（历史曲线 / 内存分类 / Top10 内存进程）、硬盘（历史曲线 / Top10 磁盘进程）、网络（历史曲线 / Top10 网络进程）；每个弹窗至少保留一张可见卡片，最后一张可见卡片的开关置灰。
+- 设置各指标分区改为同一份“卡片列表”承载开关与排序：每行 = 卡片名 + ↑/↓ + Switch，顶/底端箭头置灰；行顺序即弹窗卡片顺序，弹窗跳过隐藏卡片。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Models/DetailCards.swift`：`DetailCard` 协议（`CaseIterable + Identifiable + RawRepresentable<String>`）、四个卡片枚举、`CardPreference`（id + visible）与泛型 `CardPreferences`（`visibleCards`/`setVisible`/`move`/`normalize`；normalize 负责补全新卡片、去重、保证至少一张可见）。
+- 四个 `*DetailSettings` 只存储 `cards`，手写 `init(from:)` 兼容 v3 的旧字段（CPU `showOverview` 同时映射 CPU/GPU 两张历史卡、`showCores`/`showTopProcesses` 各映射一张；内存 `showBreakdown`；硬盘/网络更早的 `showCapacity/showReadRate/showWriteRate`、`showDownloadRate/showUploadRate` 映射历史卡）；`SettingsStore.schemaVersion` 3 → 4，新增泛型 `updateCards(_:_:)`，`AppSettings.normalized()` 统一 normalize 四组卡片。
+- `SettingsView` 四个分区改用 `detailCardList`/`detailCardRow`（名称 + ↑/↓ + Switch，`canHide` 为假时开关禁用）。
+- `MetricDetailView` 按 `settings.<metric>.cards.visibleCards` 顺序 `ForEach` 渲染并跳过隐藏卡片；`StatusItemController.updateProcessSampling` 改为按卡片可见性 gating：隐藏 Top10 卡片时不再采样进程、也不再启动 nettop。
+- 新增 `Sources/StatsBar/Store/NetworkProcessCache.swift`：UserDefaults 存 Top20（2 秒节流 + `flush()`），`SystemMonitor` 冷启动载入缓存、新增 `networkProcessesAreLive` 标记 live 状态，停止采样时保留快照只把 live 置回 false。
+- `StatusItemController.statusContentWidth(.cpu)` 固定返回 50pt（合并项位图仍按 12pt 最大值绘制，供按钮等比缩放）。
+
+### 遇到的问题
+
+- 状态栏按钮无法离屏截图：`NSStatusBarButton.cacheDisplay` 与其所在 window 的 contentView 截图均返回空白，改为打印真实几何（button 50×22、图片 93×16、`imageScaling = .scaleProportionallyDown`）并用等比缩放预览渲染核对；50pt 缩放系数 0.54、62pt 为 0.67。
+- 50pt 下 12pt 字号必然缩到约 6.5pt：用户给出的常用样例（`26%  20%`、`5%  100%`）在 12pt 下文本本身就有约 60–61pt 宽，加图标后约 77pt，50pt 内只能等比缩小（不裁切）；如希望字号更大，只能去掉图标/百分号或放宽宽度，已记录为待用户决定的取舍。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 迁移探针（真实 `SettingsStore` + 独立 UserDefaults 域）：v3 快照 `cpu{showOverview:false,showCores:true,showTopProcesses:false}` → v4 `["ring","cores"]`；`memory{showOverview:true,showBreakdown:false,showTopProcesses:true}` → `["history","topProcesses"]`；`disk{showOverview:false}` → `["topProcesses"]`；`network{showOverview:true}` → `["history","topProcesses"]`；`iconSpacing`/时间范围保留，persistedVersion=4。
+- 卡片规则探针：隐藏到只剩一张时再次隐藏被拒绝（仍为 `["cpuHistory"]`）；顶部 ↑ 无效果、↓ 生效；重新打开可见性计数恢复。
+- 网络缓存探针：写入后从 UserDefaults 重新加载一致；冷启动 `networkProcesses.count=2`、`live=false`。
+- 网络缓存集成探针（真实 `SystemMonitor` + nettop）：开始前 0 行/未 live/缓存为空；7 秒后 30 行、`live=true`、缓存 20 条（CodexPlusPlus 等按总量排序）；停止后保留 30 行、`live=false`、缓存仍在，且全机无 nettop 残留。
+- 离屏渲染：自定义顺序（GPU 历史置顶、圆环隐藏）的 CPU 弹窗按序渲染并跳过隐藏卡；内存（隐藏分类）、硬盘（仅 Top10 磁盘）、网络（缓存行 + 右上角“更新中…”）均正常；设置页 CPU 分区显示卡片名/↑↓/开关，隐藏卡的开关为关。
+- 50pt 合并项：等比缩放预览下 `26%  20%`、`5%  100%`、`100%  100%` 在 50pt 与 62pt 两档均完整显示、无裁切（缩放系数 0.54 / 0.67）。
+- 真实用户设置迁移：本机 `com.example.StatsBar` 快照已从 v3 升到 v4（`iconSpacing = 12` 保留，CPU 卡片 `ring/cpuHistory/gpuHistory/topProcesses` 可见、`cores` 隐藏），说明迁移保留用户既有选择。
+- 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.6% CPU / 118MB RSS，与上一轮同口径基线（5.2% / 约 98MB）无明显增长；`nettop` 进程数为 0。
+- 未自动化验证：50pt 合并项与卡片开关/排序的真机鼠标操作与观感（状态栏按钮无法离屏截图），建议人工点验一次字号是否可接受。

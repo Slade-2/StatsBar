@@ -591,16 +591,18 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let needsProcesses: Bool
         switch metric {
         case .cpu:
-            needsProcesses = settings.cpu.showTopProcesses
+            needsProcesses = settings.cpu.cards.isVisible(.topProcesses)
         case .memory:
-            needsProcesses = settings.memory.showTopProcesses
+            needsProcesses = settings.memory.cards.isVisible(.topProcesses)
         case .disk:
-            needsProcesses = true
+            needsProcesses = settings.disk.cards.isVisible(.topProcesses)
         case .network, nil:
             needsProcesses = false
         }
         monitor.setProcessSamplingEnabled(needsProcesses)
-        monitor.setNetworkProcessSamplingEnabled(metric == .network)
+        monitor.setNetworkProcessSamplingEnabled(
+            metric == .network && settings.network.cards.isVisible(.topProcesses)
+        )
     }
 
     private func metric(for tag: Int) -> MonitorMetric? {
@@ -610,13 +612,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func statusContentWidth(for metric: MonitorMetric) -> CGFloat {
-        guard metric == .cpu else { return 30 }
-        let iconSize = NSSize(width: 13, height: 13)
-        let iconGap: CGFloat = 3
-        return iconSize.width + iconGap + maximumCPUStatusTextWidth(
-            font: statusFont(for: .cpu)
-        )
+        metric == .cpu ? Self.cpuStatusItemWidth : 30
     }
+
+    /// Fixed CPU item width; the 12pt bitmap is scaled down by the button to
+    /// fit, so wide values stay complete instead of being clipped.
+    private static let cpuStatusItemWidth: CGFloat = 50
 
     /// Width of the widest CPU+GPU text (`100%  100%`) at the status font.
     private func maximumCPUStatusTextWidth(font: NSFont) -> CGFloat {

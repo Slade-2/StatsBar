@@ -4,6 +4,7 @@ import Foundation
 final class SystemMonitor: ObservableObject {
     @Published private(set) var metrics = SystemMetrics()
     @Published private(set) var networkProcesses: [NetworkProcessUsage] = []
+    @Published private(set) var networkProcessesAreLive = false
     let historyStore: HistoryStore
 
     private let samplingQueue = DispatchQueue(
@@ -18,6 +19,7 @@ final class SystemMonitor: ObservableObject {
     private let sensorSampler = SensorSampler()
     private let gpuSampler = GPUSampler()
     private let networkProcessSampler = NetworkProcessSampler()
+    private let networkProcessCache: NetworkProcessCache
 
     private var timer: DispatchSourceTimer?
     private var isProcessSamplingEnabled = false
@@ -27,10 +29,22 @@ final class SystemMonitor: ObservableObject {
     private var gpuSnapshot: GPUSample?
     private var lastSensorSampleAt: TimeInterval = 0
 
-    init(historyStore: HistoryStore = HistoryStore()) {
+    init(
+        historyStore: HistoryStore = HistoryStore(),
+        networkProcessCache: NetworkProcessCache = NetworkProcessCache()
+    ) {
         self.historyStore = historyStore
+        self.networkProcessCache = networkProcessCache
+        self.networkProcesses = networkProcessCache.load()
         networkProcessSampler.onUpdate = { [weak self] processes in
-            self?.networkProcesses = processes
+            guard let self else { return }
+            guard !processes.isEmpty else {
+                self.networkProcessesAreLive = false
+                return
+            }
+            self.networkProcesses = processes
+            self.networkProcessesAreLive = true
+            self.networkProcessCache.save(processes)
         }
     }
 
@@ -51,6 +65,7 @@ final class SystemMonitor: ObservableObject {
         timer?.cancel()
         timer = nil
         networkProcessSampler.stop()
+        networkProcessCache.flush()
         isNetworkProcessSamplingEnabled = false
         historyStore.stop()
     }
@@ -71,11 +86,14 @@ final class SystemMonitor: ObservableObject {
             guard let self, self.isNetworkProcessSamplingEnabled != enabled else { return }
             self.isNetworkProcessSamplingEnabled = enabled
             if enabled {
+                DispatchQueue.main.async { [weak self] in
+                    self?.networkProcessesAreLive = false
+                }
                 self.networkProcessSampler.start()
             } else {
                 self.networkProcessSampler.stop()
                 DispatchQueue.main.async { [weak self] in
-                    self?.networkProcesses = []
+                    self?.networkProcessCache.flush()
                 }
             }
         }
