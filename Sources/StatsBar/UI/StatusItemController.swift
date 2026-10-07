@@ -16,6 +16,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var previousLayout: StatusBarLayout?
     private var statusImageKeys: [MonitorMetric: String] = [:]
     private var statusImages: [MonitorMetric: NSImage] = [:]
+    private var measuredStatusWidths: [MonitorMetric: CGFloat] = [:]
     private var outsideClickLocalMonitor: Any?
     private weak var currentPopoverWindow: NSWindow?
 
@@ -105,6 +106,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         removeOutsideClickMonitor()
         statusItems.removeAll()
         popovers.removeAll()
+        measuredStatusWidths.removeAll()
 
         let metrics = settings.orderedEnabledMetrics
         for (index, metric) in metrics.enumerated() {
@@ -327,6 +329,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         for (metric, statusItem) in statusItems {
             guard let button = statusItem.button else { continue }
 
+            let image: NSImage
             switch metric {
             case .cpu:
                 let cpuValue = metrics.cpu.map {
@@ -335,7 +338,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 let gpuValue = metrics.gpu?.usage.map {
                     ByteFormatting.percentage($0)
                 } ?? "--"
-                button.image = cpuStatusImage(cpu: cpuValue, gpu: gpuValue)
+                image = cpuStatusImage(cpu: cpuValue, gpu: gpuValue)
                 updateAccessibility(
                     for: button,
                     metric: metric,
@@ -346,13 +349,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 let value = metrics.memory.map {
                     ByteFormatting.percentage($0.pressure)
                 } ?? "--"
-                button.image = metricStatusImage(metric: metric, value: value)
+                image = metricStatusImage(metric: metric, value: value)
                 updateAccessibility(for: button, metric: metric, value: "内存 \(value)")
             case .disk:
                 let value = metrics.disk.map {
                     ByteFormatting.percentage($0.usage)
                 } ?? "--"
-                button.image = metricStatusImage(metric: metric, value: value)
+                image = metricStatusImage(metric: metric, value: value)
                 updateAccessibility(for: button, metric: metric, value: "硬盘 \(value)")
             case .network:
                 let download = ByteFormatting.compactStatusRate(
@@ -361,14 +364,30 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 let upload = ByteFormatting.compactStatusRate(
                     metrics.network?.uploadBytesPerSecond ?? 0
                 )
-                button.image = networkStatusImage(download: download, upload: upload)
+                image = networkStatusImage(download: download, upload: upload)
                 updateAccessibility(
                     for: button,
                     metric: metric,
                     value: "下载 \(ByteFormatting.statusRate(metrics.network?.downloadBytesPerSecond ?? 0))，上传 \(ByteFormatting.statusRate(metrics.network?.uploadBytesPerSecond ?? 0))"
                 )
             }
+
+            button.image = image
+            measuredStatusWidths[metric] = image.size.width
+            let length = image.size.width + statusItemExtraSpacing(for: metric)
+            if abs(statusItem.length - length) > 0.5 {
+                statusItem.length = length
+            }
         }
+    }
+
+    /// Extra gap appended to an item so neighbours keep the configured spacing.
+    private func statusItemExtraSpacing(for metric: MonitorMetric) -> CGFloat {
+        let layout = previousLayout ?? StatusBarLayout(
+            metrics: settingsStore.settings.orderedEnabledMetrics,
+            spacing: settingsStore.settings.iconSpacing
+        )
+        return layout.metrics.last == metric ? 0 : CGFloat(layout.spacing)
     }
 
     private func metricStatusImage(metric: MonitorMetric, value: String) -> NSImage {
@@ -429,8 +448,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             let text = "\(cpu)  \(gpu)" as NSString
             let iconSize = NSSize(width: 13, height: 13)
             let iconGap: CGFloat = 3
+            let textSize = text.size(withAttributes: attributes)
             let imageSize = NSSize(
-                width: iconSize.width + iconGap + maximumCPUStatusTextWidth(font: font),
+                width: iconSize.width + iconGap + ceil(textSize.width),
                 height: 16
             )
             let symbol = NSImage(
@@ -454,7 +474,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                     respectFlipped: false,
                     hints: nil
                 )
-                let textSize = text.size(withAttributes: attributes)
                 text.draw(
                     at: NSPoint(
                         x: iconSize.width + iconGap,
@@ -612,31 +631,31 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func statusContentWidth(for metric: MonitorMetric) -> CGFloat {
-        metric == .cpu ? Self.cpuStatusItemWidth : 30
+        measuredStatusWidths[metric] ?? maximumStatusContentWidth(for: metric)
     }
 
-    /// Fixed CPU item width; the 12pt bitmap is scaled down by the button to
-    /// fit, so wide values stay complete instead of being clipped.
-    private static let cpuStatusItemWidth: CGFloat = 50
-
-    /// Width of the widest CPU+GPU text (`100%  100%`) at the status font.
-    private func maximumCPUStatusTextWidth(font: NSFont) -> CGFloat {
-        let text = "\(Self.maximumStatusPercentage)  \(Self.maximumStatusPercentage)"
-        return ceil(
+    /// Widest content an item can show, used until the first sample arrives.
+    private func maximumStatusContentWidth(for metric: MonitorMetric) -> CGFloat {
+        let font = statusFont(for: metric)
+        let text: String
+        switch metric {
+        case .cpu:
+            text = "100%  100%"
+        case .memory, .disk:
+            text = "100%"
+        case .network:
+            text = "↑1000.0"
+        }
+        return 13 + 3 + ceil(
             (text as NSString).size(withAttributes: [.font: font]).width
         )
     }
-
-    private static let maximumStatusPercentage = "100%"
-
 
     private func statusFont(for metric: MonitorMetric) -> NSFont {
         switch metric {
         case .network:
             return .monospacedDigitSystemFont(ofSize: 9, weight: .medium)
-        case .cpu:
-            return .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        case .memory, .disk:
+        case .cpu, .memory, .disk:
             return .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         }
     }

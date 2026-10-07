@@ -394,3 +394,33 @@
 - 真实用户设置迁移：本机 `com.example.StatsBar` 快照已从 v3 升到 v4（`iconSpacing = 12` 保留，CPU 卡片 `ring/cpuHistory/gpuHistory/topProcesses` 可见、`cores` 隐藏），说明迁移保留用户既有选择。
 - 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.6% CPU / 118MB RSS，与上一轮同口径基线（5.2% / 约 98MB）无明显增长；`nettop` 进程数为 0。
 - 未自动化验证：50pt 合并项与卡片开关/排序的真机鼠标操作与观感（状态栏按钮无法离屏截图），建议人工点验一次字号是否可接受。
+
+## 状态栏合并项字号与间距修正（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- CPU+GPU 合并项改回与内存/硬盘项完全相同的字体（11pt `monospacedDigitSystemFont(weight: .medium)`），不再缩小。
+- 取消“固定 50pt”：四项状态栏项宽度改为“实际内容宽 + 用户图标间距”，内容按 1:1 渲染（不再被按钮等比缩小）——因此合并项与内存/硬盘字号视觉一致、四项间距恒等于用户设置的间距、内容结束后不再有多余空白。
+- 合并项内容仍为 `[cpu 图标] CPU%  GPU%`（CPU 值后两个空格），以 `100%  100%` 为上限基准，1:1 渲染不裁切。
+
+### 实现方式
+
+- `StatusItemController.statusFont`：`.cpu` 与 `.memory/.disk` 合并为同一分支（11pt medium）。
+- `cpuStatusImage` 改为按实际文本宽度（`ceil(textSize.width)`）生成位图，不再按最大值填充空白。
+- `updateStatusItems` 每次采样后按 `image.size.width + statusItemExtraSpacing(for:)` 设置 `NSStatusItem.length`（差值 > 0.5pt 才写入，避免无谓布局）；`measuredStatusWidths` 记录当前宽度，供首次采样前（用上限宽度兜底）与间距变更时复用。
+- `statusContentWidth(for:)` = 已测宽度 ?? 上限宽度（CPU `100%  100%`、内存/硬盘 `100%`、网络 `↑1000.0`）。
+- 网络项同样改为内容宽度（不再固定 30pt），四项间距保持一致。
+
+### 遇到的问题
+
+- 根因确认：状态栏按钮会把超过 `NSStatusItem.length` 的图片等比缩小（用 `NSButtonCell.imageRect(forBounds:)` 实测：30pt 项 + 41pt 图片 → 0.73 倍；50pt 项 + 93pt 图片 → 0.54 倍），这既是此前“合并项字号偏小”的原因，也让固定 30pt 的内存/硬盘项在间距较小时被压小。改为“项宽 = 内容宽 + 间距”后四项均为 1:1 渲染（scale = 1.00），字号与间距才真正一致。
+- 内容宽度会随数值位数变化（如 9% → 10%）改变几 pt，这是“宽度必须与内容匹配、不留空白”的必然结果；`monospacedDigit` 只保证数字本身不抖动。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 真实控制器几何探针（iconSpacing = 12、实时采样 7.5s）：`cpu length=85/image=73`、`memory 54/42`、`disk 54/42`、`network 29/29`，四项 `imageRect.width == image.size.width`、缩放均为 `1.00`（无裁剪、无缩小），相邻项视觉间距恒为 12pt。
+- 菜单栏模拟条（同一批真实图片、1:1、按设置间距拼版）离屏渲染：`🖥 15%  19%` 与内存 `44%`、硬盘 `82%` 字号视觉一致，四项间距均匀，合并项末尾无空白。
+- 上限基准：11pt 下 `100%  100%` 文本约 71pt + 图标 16pt = 87pt 位图，item = 87 + 间距，1:1 渲染，`100%  100%` 不裁切。
+- 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.4% CPU / 99MB RSS，与上一轮同口径（4.6% / 118MB）无增长；`nettop` 进程数 0。
+- 未自动化验证：真机菜单栏观感（状态栏按钮无法离屏截图、本机 screencapture 无权限），建议人工确认字号与间距。
