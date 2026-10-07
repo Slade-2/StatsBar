@@ -320,7 +320,7 @@
 
 ### 功能
 
-- 状态栏 CPU 项改为合并显示 `[cpu 图标] CPU%  GPU%`（CPU 值左对齐、GPU 值右对齐，中间至少两个空格且不随数值抖动），Accessibility Value 为 `CPU 23% / GPU 45%`，ToolTip 沿用既有约定 `StatsBar CPU：CPU 23% / GPU 45%`；内存、硬盘、网络项宽度仍为 30pt，CPU 开关继续控制该合并项并保留“不能关闭最后一个硬件图标”保护。
+- 状态栏 CPU 项改为合并显示 `[cpu 图标] CPU%  GPU%`（CPU 值在前、GPU 值在后，中间恰好两个空格），ToolTip 与 Accessibility Value 同为 `CPU 23% / GPU 45%`；内存、硬盘、网络项宽度仍为 30pt，CPU 开关继续控制该合并项并保留“不能关闭最后一个硬件图标”保护。
 - 引入 `goodolclint/swift-soc-metrics` 0.4.0（MIT）：GPU 使用率取 active residency（0–100%），同一次采样取 GPU die 温度、GPU 有效频率与 CPU P 集群频率；每 5 秒采样一次（与 CPU 温度同节奏），任一项读不到即显示 `--`，Intel/不可用环境不崩溃。
 - 历史库新增 `gpu` 列（`samples` 与 `samples_minute`，只存使用率），旧库通过 `ALTER TABLE` 自动补列。
 - CPU 弹窗新增两张卡片并以圆环卡打头：圆环卡为 CPU/GPU 两个 110pt 圆环（底环 white 0.12、进度弧 #0A84FF、线宽 10pt、round caps、顶部起画），环心三行 = 标签（secondary 小字）/温度（primary 大号加粗，如 `45°`）/频率（secondary，如 `3.28GHz`；CPU 取 P 集群）；GPU 历史曲线卡位于 CPU 历史卡之后，大数值为 GPU 使用率，副指标 `45° · 0.81GHz`，单线面积图、Y 轴 0–100、跟随全局时间范围。
