@@ -87,4 +87,20 @@ enum ByteFormatting {
             max(value, 0) * 100
         )
     }
+
+    static func temperature(_ celsius: Double?) -> String {
+        guard let celsius, celsius.isFinite else { return "--" }
+        return "\(Int(celsius.rounded()))°"
+    }
+
+    static func frequency(_ megahertz: Double?) -> String {
+        guard let megahertz, megahertz.isFinite, megahertz > 0 else {
+            return "--"
+        }
+        return String(
+            format: "%.2fGHz",
+            locale: Locale(identifier: "en_US_POSIX"),
+            megahertz / 1_000
+        )
+    }
 }

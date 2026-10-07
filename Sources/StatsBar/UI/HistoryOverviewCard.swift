@@ -1,11 +1,49 @@
 import Charts
 import SwiftUI
 
+enum HistoryCardMetric: Equatable {
+    case cpu
+    case gpu
+    case memory
+    case disk
+    case network
+
+    var title: String {
+        switch self {
+        case .cpu:
+            return "CPU"
+        case .gpu:
+            return "GPU"
+        case .memory:
+            return "内存"
+        case .disk:
+            return "硬盘"
+        case .network:
+            return "网络"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .cpu:
+            return "cpu"
+        case .gpu:
+            return "cpu.fill"
+        case .memory:
+            return "memorychip"
+        case .disk:
+            return "internaldrive"
+        case .network:
+            return "network"
+        }
+    }
+}
+
 struct HistoryOverviewCard: View {
     @ObservedObject var historyStore: HistoryStore
 
     let metrics: SystemMetrics
-    let metric: MonitorMetric
+    let metric: HistoryCardMetric
     let timeRange: HistoryTimeRange
 
     @State private var series: [HistoryChartSeries] = []
@@ -20,7 +58,7 @@ struct HistoryOverviewCard: View {
     init(
         historyStore: HistoryStore,
         metrics: SystemMetrics,
-        metric: MonitorMetric,
+        metric: HistoryCardMetric,
         timeRange: HistoryTimeRange
     ) {
         self.historyStore = historyStore
@@ -103,6 +141,11 @@ struct HistoryOverviewCard: View {
             return "--"
         }
         return "\(Int(temperature.rounded()))℃"
+    }
+
+    private var gpuSecondaryText: String {
+        "\(ByteFormatting.temperature(metrics.gpu?.temperatureCelsius)) · "
+            + ByteFormatting.frequency(metrics.gpu?.frequencyMHz)
     }
 
     private var chart: some View {
@@ -283,6 +326,9 @@ struct HistoryOverviewCard: View {
                 color: pressureBand.color,
                 showsDot: false
             )
+        case .gpu:
+            Text(gpuSecondaryText)
+                .foregroundStyle(.secondary)
         case .disk:
             HStack(spacing: 10) {
                 legendItem(
@@ -351,6 +397,10 @@ struct HistoryOverviewCard: View {
         switch metric {
         case .cpu:
             return metrics.cpu.map { ByteFormatting.percentage($0.total) } ?? "--"
+        case .gpu:
+            return metrics.gpu?.usage.map {
+                ByteFormatting.percentage($0)
+            } ?? "--"
         case .memory:
             return metrics.memory.map {
                 ByteFormatting.percentage($0.pressure)
@@ -374,7 +424,7 @@ struct HistoryOverviewCard: View {
 
     private var yUpperBound: Double {
         switch metric {
-        case .cpu, .memory:
+        case .cpu, .gpu, .memory:
             return 100
         case .disk, .network:
             let maximum = series
@@ -428,6 +478,17 @@ struct HistoryOverviewCard: View {
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: metrics.cpu.map { $0.total * 100 }
+                )
+            ]
+        case .gpu:
+            return [
+                HistorySeriesDescriptor(
+                    metric: .gpu,
+                    title: "GPU",
+                    color: .blue,
+                    formatter: .percentage,
+                    showsDot: false,
+                    currentValue: metrics.gpu?.usage.map { $0 * 100 }
                 )
             ]
         case .memory:

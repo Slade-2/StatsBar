@@ -10,6 +10,8 @@ final class ProcessSampler {
     private struct CPUState {
         let userTime: UInt64
         let systemTime: UInt64
+        let diskReadBytes: UInt64
+        let diskWriteBytes: UInt64
         let processStartTime: UInt64
         let sampledAt: TimeInterval
     }
@@ -33,12 +35,16 @@ final class ProcessSampler {
             let state = CPUState(
                 userTime: usage.ri_user_time,
                 systemTime: usage.ri_system_time,
+                diskReadBytes: usage.ri_diskio_bytesread,
+                diskWriteBytes: usage.ri_diskio_byteswritten,
                 processStartTime: usage.ri_proc_start_abstime,
                 sampledAt: now
             )
             nextStates[pid] = state
 
             let cpuUsage: Double
+            let diskReadRate: Double
+            let diskWriteRate: Double
             if let previous = previousStates[pid],
                previous.processStartTime == state.processStartTime {
                 let elapsed = now - previous.sampledAt
@@ -46,8 +52,24 @@ final class ProcessSampler {
                 let systemDelta = state.systemTime &- previous.systemTime
                 let cpuSeconds = seconds(from: userDelta + systemDelta)
                 cpuUsage = elapsed > 0 ? max(cpuSeconds / elapsed, 0) : 0
+
+                if elapsed > 0 {
+                    let readDelta = state.diskReadBytes >= previous.diskReadBytes
+                        ? state.diskReadBytes - previous.diskReadBytes
+                        : 0
+                    let writeDelta = state.diskWriteBytes >= previous.diskWriteBytes
+                        ? state.diskWriteBytes - previous.diskWriteBytes
+                        : 0
+                    diskReadRate = Double(readDelta) / elapsed
+                    diskWriteRate = Double(writeDelta) / elapsed
+                } else {
+                    diskReadRate = 0
+                    diskWriteRate = 0
+                }
             } else {
                 cpuUsage = 0
+                diskReadRate = 0
+                diskWriteRate = 0
             }
 
             usages.append(
@@ -55,7 +77,9 @@ final class ProcessSampler {
                     pid: pid,
                     name: processName(for: pid),
                     cpuUsage: cpuUsage,
-                    memoryBytes: usage.ri_phys_footprint
+                    memoryBytes: usage.ri_phys_footprint,
+                    diskReadBytesPerSecond: diskReadRate,
+                    diskWriteBytesPerSecond: diskWriteRate
                 )
             )
         }

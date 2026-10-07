@@ -11,7 +11,8 @@ let package = Package(
         .executable(name: "StatsBar", targets: ["StatsBar"])
     ],
     dependencies: [
-        .package(url: "https://github.com/soffes/HotKey", from: "0.2.0")
+        .package(url: "https://github.com/soffes/HotKey", from: "0.2.0"),
+        .package(url: "https://github.com/goodolclint/swift-soc-metrics", from: "0.4.0")
     ],
     targets: [
         .systemLibrary(
@@ -31,7 +32,8 @@ let package = Package(
             dependencies: [
                 "CSQLite",
                 "CSMC",
-                .product(name: "HotKey", package: "HotKey")
+                .product(name: "HotKey", package: "HotKey"),
+                .product(name: "SoCMetrics", package: "swift-soc-metrics")
             ],
             path: "Sources/StatsBar",
             linkerSettings: [

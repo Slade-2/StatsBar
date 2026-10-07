@@ -315,3 +315,46 @@
 - 圆环 store 探针：缓存 favicon → 保存自定图标 → `refresh()` 后图标变化 → 删除自定义并刷新 → 精确回到 favicon，确认缓存失效和优先级正确。
 - Release `.app` 启动冒烟：签名进程稳定运行；稳态 `phys_footprint` 约 41 MB、CPU 约 2.3%，峰值约 102 MB 后回落，无持续增长。
 - 未自动化验证：设置窗口行的实际鼠标布局、NSOpenPanel 人工选图后的真实圆环视觉，以及断网重启后从磁盘读取 favicon 的人工点验；代码路径、缓存文件和圆环 store 行为已用探针覆盖。
+
+## GPU 监控与 CPU+GPU 合并状态栏项（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- 状态栏 CPU 项改为合并显示 `[cpu 图标] CPU%  GPU%`（CPU 值左对齐、GPU 值右对齐，中间至少两个空格且不随数值抖动），Accessibility Value 为 `CPU 23% / GPU 45%`，ToolTip 沿用既有约定 `StatsBar CPU：CPU 23% / GPU 45%`；内存、硬盘、网络项宽度仍为 30pt，CPU 开关继续控制该合并项并保留“不能关闭最后一个硬件图标”保护。
+- 引入 `goodolclint/swift-soc-metrics` 0.4.0（MIT）：GPU 使用率取 active residency（0–100%），同一次采样取 GPU die 温度、GPU 有效频率与 CPU P 集群频率；每 5 秒采样一次（与 CPU 温度同节奏），任一项读不到即显示 `--`，Intel/不可用环境不崩溃。
+- 历史库新增 `gpu` 列（`samples` 与 `samples_minute`，只存使用率），旧库通过 `ALTER TABLE` 自动补列。
+- CPU 弹窗新增两张卡片并以圆环卡打头：圆环卡为 CPU/GPU 两个 110pt 圆环（底环 white 0.12、进度弧 #0A84FF、线宽 10pt、round caps、顶部起画），环心三行 = 标签（secondary 小字）/温度（primary 大号加粗，如 `45°`）/频率（secondary，如 `3.28GHz`；CPU 取 P 集群）；GPU 历史曲线卡位于 CPU 历史卡之后，大数值为 GPU 使用率，副指标 `45° · 0.81GHz`，单线面积图、Y 轴 0–100、跟随全局时间范围。
+- 硬盘弹窗新增 “Top10 磁盘进程”（列：进程 / PID / 读 / 写，按读+写排序）；网络弹窗新增 “Top10 网络进程”（列：进程 / PID / 下载 / 上传，按下载+上传排序）。
+- 磁盘速率仅在磁盘弹窗打开时采样（沿用现有 gating）；nettop 子进程仅在网络弹窗打开时启动，弹窗关闭/切换/退出应用时终止，无残留。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Samplers/GPUSampler.swift`：IOReport/SMC 采样跑在私有串行队列，5 秒定时、1 秒测量窗口；`sample()` 只读取锁保护的缓存快照、立即返回，因此不阻塞 SystemMonitor 的 1 秒采样队列。P 集群频率优先取键名含 `PCPU` 的簇均值（实测本机键为 `ECPU`/`PCPU`），无匹配时回退到非 `ECPU` 簇。`SystemMonitor` 沿用现有 5 秒 gate，把 `gpuSnapshot` 与 `cpuPClusterFrequencyMHz` 并入 `SystemMetrics`。
+- 状态栏合并项：`cpuStatusImage` 按 `"cpu  gpu"` 单串绘制（保证恰好两个空格），位图宽度与项宽统一取 12pt `monospacedDigit` 下最大文本 `100%  100%` 的测量值（文本 76.2pt + 图标 13pt + 间距 3pt = 93pt），宽度恒定不随数值抖动，最大值不裁切不缩放。
+- 新增 `Sources/StatsBar/Samplers/NetworkProcessSampler.swift`：`/usr/bin/nettop -P -x -n -l 0 -s 1 -J bytes_in,bytes_out` 子进程流式输出，Pipe + readabilityHandler 按行拆包；每块以 header 行（`bytes_in/bytes_out`）为界，取块内 `name.pid` 行的累计字节与上一块差分除以实际 elapsed 得速率，按块重建列表以自动移除已退出进程；`stop()` 置空 handler → SIGTERM → 500ms 后仍在则 SIGKILL，并清空状态、回调空列表。回调切回主队列。
+- `HistoryStore`：`SampleRecord`/`insert`/`aggregateSamples`/`value(for:)` 全链路加入 `gpu`（percent 0–100）；`createSchema` 建表即含该列，`ensureColumn("gpu REAL", ...)` 负责旧库 `ALTER TABLE` 迁移。`HistoryMetric` 新增 `.gpu`，`HistoryOverviewCard` 抽出 `HistoryCardMetric`（cpu/gpu/memory/disk/network）以复用同一图表实现，GPU 卡副指标走新增的 `ByteFormatting.temperature/frequency`。
+- 新增 `Sources/StatsBar/UI/RingGaugeCard.swift`：与其它卡片一致的容器（white 0.06、10pt 圆角、12pt 内边距），两个 `RingGauge`（trim + `rotationEffect(-90°)`），环心三行文本。
+- `ProcessSampler`：`CPUState` 增记 `ri_diskio_bytesread/byteswritten`，与 CPU 同口径相邻差分（`processStartTime` 变化或首见时记 0、防回绕），补齐 `ProcessUsage` 新字段。`StatusItemController.updateProcessSampling` 对 `.disk` 打开进程采样、对 `.network` 启停 nettop，`stopDetailSampling()` 统一收尾。
+- 新增设置项：无。CPU 开关即合并项开关；磁盘/网络 Top10 卡片常驻各自弹窗，不新增开关。
+
+### 遇到的问题
+
+- nettop 的 usable 组合与直觉不同：`-P`（仅每进程汇总）与 `-J` 列选择在 CSV 模式（`-L`）下组合会输出空；实测确认 `-P -x -n -l 0 -s 1 -J bytes_in,bytes_out`（不带 `-L` 的日志模式）输出 `time/name.pid + bytes_in bytes_out` 的定宽文本、每秒一块且每块带 header，故解析改为按空白分词、以 header 行分块。计数为进程启动以来累计值，实测限速下载 5s 差分≈1.0MB（与 200KB/s 限速吻合）。
+- 合并项宽度与需求中“约 50–70pt”的估计冲突：12pt monospacedDigit 下最大值文本 `100%  100%` 占 76.2pt，加图标后最少 93pt，无法同时满足 12pt 字体与 ≤70pt。按硬性验证项优先“最大数值不裁切”，项宽取测量值 93pt 并在 agent.md 记录该假设。
+- GPU 温度/频率与使用率来自不同子系统（SMC 与 IOReport）：`GPUSampler.readSample()` 在整轮全 nil 时保留上一轮读数而不是覆盖为全 `--`。
+- 并行子代理协作期间出现过采样器文件缺失导致的中间态编译失败与一次 nettop 残留误报（来自另一个子代理的并发自测进程），均以外层进程（父 PID）核对排除。
+- 空闲 CPU 复核时先出现“新构建 4.2–6.7% vs 基线 2.2%”的假回归：原因是两次测量启动方式不同（基线用裸二进制直跑，新构建用 `open` 启动 .app）。改成同方式对照后消除：直跑 2.2% → 2.3%，`open` 启动 5.2% → 4.4%，本轮改动未带来常驻 CPU/内存增长。`open` 启动比裸二进制多约 2% 属启动上下文差异（LaunchServices 环境，`MallocNanoZone=0` 等），与本轮改动无关。
+- 临时验证钩子（`DevCardRender` 离屏渲染 harness、CPU 回归排查用的 `STATSBAR_DEBUG_*` 开关）已在交付前全部删除，最终源码不含任何调试开关。
+
+### 验证
+
+- `swift package clean && swift build`：通过，无 warning；`swift build -c release`：通过，无 warning。
+- `scripts/build-app.sh release`：通过；`codesign --verify --deep --strict build/StatsBar.app`：通过。
+- GPUSampler 独立 probe（编译真实源文件 + 探针）：`sample()` 首次返回 nil，之后每 5s 更新；实测 usage 21–31%、GPU 温度 54–77℃、GPU 338MHz、P 集群 3.8–4.5GHz，读取延迟 0.000s（非阻塞）。
+- GPU 数据源负载响应（同源 asmetrics CLI，本机 M4）：空载 `gpu_mhz=338 / active=46% / gpu_temp=56.9℃ / pkg=0.55W`；Metal compute 负载（12s、约 5059 次 command buffer）期间 `gpu_mhz=1469 / active=100% / gpu_temp=63.9℃ / pkg=5.12W`，频率与占用随负载单调上升，量级与 powermetrics 口径一致。
+- 离屏渲染（临时 DevCardRender harness，交付前已移除）：CPU 弹窗自上而下为圆环卡（CPU 53%/4.46GHz、GPU 36%/0.34GHz、弧长与使用率一致）→ CPU 曲线卡 → GPU 曲线卡（副指标 `71° · 0.34GHz`）→ 核心使用率 → Top10 CPU；磁盘弹窗为硬盘曲线 + Top10 磁盘（ChatGPT 写 4.17MB/s 居首，按读+写排序）；网络弹窗为网络曲线 + Top10 网络（codex 下载 89.3KB/s 居首，按下载+上传排序）。
+- 菜单栏合并项离屏渲染（最终两空格实现，4× 放大三组样本）：`100%  100%` 位图 93×16pt、与项宽 93pt 一致且不裁切不缩放；`23%  45%`、`5%  100%` 均按“CPU 值 + 两个空格 + GPU 值”绘制；内存/网络项宽度仍为 30pt；Accessibility Value 为 `CPU 23% / GPU 45%`。
+- 历史库迁移 probe：旧 schema（无 `gpu` 列）打开后自动 `ALTER TABLE` 给 `samples`/`samples_minute` 补 `gpu REAL`，写入 `usage=0.42` 的记录后 `fetch(.gpu)` 返回 42.0；真实库中两表已有 `gpu` 列并有 1166 条非空 GPU 记录（最高 54.8%）。
+- nettop 生命周期 probe（直接编译真实 sampler）：采样中 `pgrep -P <pid>` 可见 `nettop` 子进程 → `stop()` 后子进程为空且列表回调清空 → 重复 `stop()` / 再次 `start()`+`stop()` 均无残留；应用运行且弹窗关闭时全机 `nettop` 进程数为 0。
+- 常驻资源同口径对照（同机、同一时段各 45–50s）：裸二进制直跑 基线 2.2% → 本轮 2.3%；`open` 启动 .app 基线 5.2% → 本轮 4.4%；RSS 基线约 98MB、本轮约 102MB。弹窗关闭时无 nettop 子进程，未观察到常驻 CPU/内存增长。
+- 未自动化验证：GPU 数值/温度与 iStat Menus 的逐项人工对照（数据源同为 IOReport + SMC，温度口径为 `Tg*` 传感器均值，已做空载/负载量级核对）；真机点开菜单栏项与弹窗的鼠标交互、hover 视觉仍建议人工点验一次。

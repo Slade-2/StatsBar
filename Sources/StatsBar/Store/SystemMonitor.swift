@@ -3,6 +3,7 @@ import Foundation
 
 final class SystemMonitor: ObservableObject {
     @Published private(set) var metrics = SystemMetrics()
+    @Published private(set) var networkProcesses: [NetworkProcessUsage] = []
     let historyStore: HistoryStore
 
     private let samplingQueue = DispatchQueue(
@@ -15,15 +16,22 @@ final class SystemMonitor: ObservableObject {
     private let networkSampler = NetworkSampler()
     private let processSampler = ProcessSampler()
     private let sensorSampler = SensorSampler()
+    private let gpuSampler = GPUSampler()
+    private let networkProcessSampler = NetworkProcessSampler()
 
     private var timer: DispatchSourceTimer?
     private var isProcessSamplingEnabled = false
+    private var isNetworkProcessSamplingEnabled = false
     private var processSnapshot: [ProcessUsage]?
     private var sensorSnapshot: SensorUsage?
+    private var gpuSnapshot: GPUSample?
     private var lastSensorSampleAt: TimeInterval = 0
 
     init(historyStore: HistoryStore = HistoryStore()) {
         self.historyStore = historyStore
+        networkProcessSampler.onUpdate = { [weak self] processes in
+            self?.networkProcesses = processes
+        }
     }
 
     func start() {
@@ -42,6 +50,8 @@ final class SystemMonitor: ObservableObject {
     func stop() {
         timer?.cancel()
         timer = nil
+        networkProcessSampler.stop()
+        isNetworkProcessSamplingEnabled = false
         historyStore.stop()
     }
 
@@ -52,6 +62,21 @@ final class SystemMonitor: ObservableObject {
             if enabled {
                 self.processSampler.reset()
                 _ = self.processSampler.sample()
+            }
+        }
+    }
+
+    func setNetworkProcessSamplingEnabled(_ enabled: Bool) {
+        samplingQueue.async { [weak self] in
+            guard let self, self.isNetworkProcessSamplingEnabled != enabled else { return }
+            self.isNetworkProcessSamplingEnabled = enabled
+            if enabled {
+                self.networkProcessSampler.start()
+            } else {
+                self.networkProcessSampler.stop()
+                DispatchQueue.main.async { [weak self] in
+                    self?.networkProcesses = []
+                }
             }
         }
     }
@@ -75,6 +100,7 @@ final class SystemMonitor: ObservableObject {
         let uptime = ProcessInfo.processInfo.systemUptime
         if uptime - lastSensorSampleAt >= 5 {
             sensorSnapshot = sensorSampler.sample()
+            gpuSnapshot = gpuSampler.sample()
             lastSensorSampleAt = uptime
         }
 
@@ -84,6 +110,14 @@ final class SystemMonitor: ObservableObject {
             disk: diskSampler.sample(),
             network: networkSampler.sample(),
             sensors: sensorSnapshot,
+            gpu: gpuSnapshot.map {
+                GPUUsage(
+                    usage: $0.usage,
+                    temperatureCelsius: $0.temperatureCelsius,
+                    frequencyMHz: $0.frequencyMHz
+                )
+            },
+            cpuPClusterFrequencyMHz: gpuSnapshot?.cpuPClusterFrequencyMHz,
             processes: processes,
             sampledAt: now
         )

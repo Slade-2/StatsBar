@@ -2,6 +2,7 @@ import Foundation
 
 enum HistoryMetric: String, CaseIterable {
     case cpu
+    case gpu
     case memoryPressure
     case diskRead
     case diskWrite
@@ -12,6 +13,8 @@ enum HistoryMetric: String, CaseIterable {
         switch self {
         case .cpu:
             return "cpu"
+        case .gpu:
+            return "gpu"
         case .memoryPressure:
             return "mem_pressure"
         case .diskRead:
