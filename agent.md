@@ -278,3 +278,10 @@
 - 未自动化验证：真机录制 ⌃⌥T 后老热键失效、新热键在各应用内触发、重启后保持，需要人工点验；另外录制“当前正在生效的那个组合”时会被 Carbon 先截获（系统不会把该按键交给 local monitor），可先换一个组合再录回。真机 ⌥Tab 弹出/hover/松手启动仍待人工点验。
 - 用户真机点验通过后，本轮提交已推送到远端 `origin/codex/radial-launcher`。
 - 2026-10-06 用户确认可合并，将 `codex/radial-launcher` 合并回 `main` 并推送；`main` 合入前的内存压力修复（`2a5c54f`）保持不变。
+
+## 拉取最新代码并重新打包运行（2026-10-06）
+
+- 拉取 `origin/main`：执行 `git pull --ff-only origin main`，远端已是最新提交 `b86c632`，无新增代码；拉取前工作区干净。
+- 本地打包：执行 `bash scripts/build-app.sh release`，成功生成 `build/StatsBar.app`，`codesign --verify --deep --strict` 通过。
+- 重新运行：结束旧进程 PID `91609`，启动新构建 PID `92920`；启动后进程持续存活并正常提供菜单栏功能。
+- 本轮只执行拉取、Release 打包和进程替换，未修改业务代码。
