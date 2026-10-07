@@ -315,3 +315,141 @@
 - 圆环 store 探针：缓存 favicon → 保存自定图标 → `refresh()` 后图标变化 → 删除自定义并刷新 → 精确回到 favicon，确认缓存失效和优先级正确。
 - Release `.app` 启动冒烟：签名进程稳定运行；稳态 `phys_footprint` 约 41 MB、CPU 约 2.3%，峰值约 102 MB 后回落，无持续增长。
 - 未自动化验证：设置窗口行的实际鼠标布局、NSOpenPanel 人工选图后的真实圆环视觉，以及断网重启后从磁盘读取 favicon 的人工点验；代码路径、缓存文件和圆环 store 行为已用探针覆盖。
+
+## GPU 监控与 CPU+GPU 合并状态栏项（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- 状态栏 CPU 项改为合并显示 `[cpu 图标] CPU%  GPU%`（CPU 值在前、GPU 值在后，中间恰好两个空格），ToolTip 与 Accessibility Value 同为 `CPU 23% / GPU 45%`；内存、硬盘、网络项宽度仍为 30pt，CPU 开关继续控制该合并项并保留“不能关闭最后一个硬件图标”保护。
+- 引入 `goodolclint/swift-soc-metrics` 0.4.0（MIT）：GPU 使用率取 active residency（0–100%），同一次采样取 GPU die 温度、GPU 有效频率与 CPU P 集群频率；每 5 秒采样一次（与 CPU 温度同节奏），任一项读不到即显示 `--`，Intel/不可用环境不崩溃。
+- 历史库新增 `gpu` 列（`samples` 与 `samples_minute`，只存使用率），旧库通过 `ALTER TABLE` 自动补列。
+- CPU 弹窗新增两张卡片并以圆环卡打头：圆环卡为 CPU/GPU 两个 110pt 圆环（底环 white 0.12、进度弧 #0A84FF、线宽 10pt、round caps、顶部起画），环心三行 = 标签（secondary 小字）/温度（primary 大号加粗，如 `45°`）/频率（secondary，如 `3.28GHz`；CPU 取 P 集群）；GPU 历史曲线卡位于 CPU 历史卡之后，大数值为 GPU 使用率，副指标 `45° · 0.81GHz`，单线面积图、Y 轴 0–100、跟随全局时间范围。
+- 硬盘弹窗新增 “Top10 磁盘进程”（列：进程 / PID / 读 / 写，按读+写排序）；网络弹窗新增 “Top10 网络进程”（列：进程 / PID / 下载 / 上传，按下载+上传排序）。
+- 磁盘速率仅在磁盘弹窗打开时采样（沿用现有 gating）；nettop 子进程仅在网络弹窗打开时启动，弹窗关闭/切换/退出应用时终止，无残留。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Samplers/GPUSampler.swift`：IOReport/SMC 采样跑在私有串行队列，5 秒定时、1 秒测量窗口；`sample()` 只读取锁保护的缓存快照、立即返回，因此不阻塞 SystemMonitor 的 1 秒采样队列。P 集群频率优先取键名含 `PCPU` 的簇均值（实测本机键为 `ECPU`/`PCPU`），无匹配时回退到非 `ECPU` 簇。`SystemMonitor` 沿用现有 5 秒 gate，把 `gpuSnapshot` 与 `cpuPClusterFrequencyMHz` 并入 `SystemMetrics`。
+- 状态栏合并项：`cpuStatusImage` 按 `"cpu  gpu"` 单串绘制（保证恰好两个空格），位图宽度与项宽统一取 12pt `monospacedDigit` 下最大文本 `100%  100%` 的测量值（文本 76.2pt + 图标 13pt + 间距 3pt = 93pt），宽度恒定不随数值抖动，最大值不裁切不缩放。
+- 新增 `Sources/StatsBar/Samplers/NetworkProcessSampler.swift`：`/usr/bin/nettop -P -x -n -l 0 -s 1 -J bytes_in,bytes_out` 子进程流式输出，Pipe + readabilityHandler 按行拆包；每块以 header 行（`bytes_in/bytes_out`）为界，取块内 `name.pid` 行的累计字节与上一块差分除以实际 elapsed 得速率，按块重建列表以自动移除已退出进程；`stop()` 置空 handler → SIGTERM → 500ms 后仍在则 SIGKILL，并清空状态、回调空列表。回调切回主队列。
+- `HistoryStore`：`SampleRecord`/`insert`/`aggregateSamples`/`value(for:)` 全链路加入 `gpu`（percent 0–100）；`createSchema` 建表即含该列，`ensureColumn("gpu REAL", ...)` 负责旧库 `ALTER TABLE` 迁移。`HistoryMetric` 新增 `.gpu`，`HistoryOverviewCard` 抽出 `HistoryCardMetric`（cpu/gpu/memory/disk/network）以复用同一图表实现，GPU 卡副指标走新增的 `ByteFormatting.temperature/frequency`。
+- 新增 `Sources/StatsBar/UI/RingGaugeCard.swift`：与其它卡片一致的容器（white 0.06、10pt 圆角、12pt 内边距），两个 `RingGauge`（trim + `rotationEffect(-90°)`），环心三行文本。
+- `ProcessSampler`：`CPUState` 增记 `ri_diskio_bytesread/byteswritten`，与 CPU 同口径相邻差分（`processStartTime` 变化或首见时记 0、防回绕），补齐 `ProcessUsage` 新字段。`StatusItemController.updateProcessSampling` 对 `.disk` 打开进程采样、对 `.network` 启停 nettop，`stopDetailSampling()` 统一收尾。
+- 新增设置项：无。CPU 开关即合并项开关；磁盘/网络 Top10 卡片常驻各自弹窗，不新增开关。
+
+### 遇到的问题
+
+- nettop 的 usable 组合与直觉不同：`-P`（仅每进程汇总）与 `-J` 列选择在 CSV 模式（`-L`）下组合会输出空；实测确认 `-P -x -n -l 0 -s 1 -J bytes_in,bytes_out`（不带 `-L` 的日志模式）输出 `time/name.pid + bytes_in bytes_out` 的定宽文本、每秒一块且每块带 header，故解析改为按空白分词、以 header 行分块。计数为进程启动以来累计值，实测限速下载 5s 差分≈1.0MB（与 200KB/s 限速吻合）。
+- 合并项宽度与需求中“约 50–70pt”的估计冲突：12pt monospacedDigit 下最大值文本 `100%  100%` 占 76.2pt，加图标后最少 93pt，无法同时满足 12pt 字体与 ≤70pt。按硬性验证项优先“最大数值不裁切”，项宽取测量值 93pt 并在 agent.md 记录该假设。
+- GPU 温度/频率与使用率来自不同子系统（SMC 与 IOReport）：`GPUSampler.readSample()` 在整轮全 nil 时保留上一轮读数而不是覆盖为全 `--`。
+- 并行子代理协作期间出现过采样器文件缺失导致的中间态编译失败与一次 nettop 残留误报（来自另一个子代理的并发自测进程），均以外层进程（父 PID）核对排除。
+- 空闲 CPU 复核时先出现“新构建 4.2–6.7% vs 基线 2.2%”的假回归：原因是两次测量启动方式不同（基线用裸二进制直跑，新构建用 `open` 启动 .app）。改成同方式对照后消除：直跑 2.2% → 2.3%，`open` 启动 5.2% → 4.4%，本轮改动未带来常驻 CPU/内存增长。`open` 启动比裸二进制多约 2% 属启动上下文差异（LaunchServices 环境，`MallocNanoZone=0` 等），与本轮改动无关。
+- 临时验证钩子（`DevCardRender` 离屏渲染 harness、CPU 回归排查用的 `STATSBAR_DEBUG_*` 开关）已在交付前全部删除，最终源码不含任何调试开关。
+
+### 验证
+
+- `swift package clean && swift build`：通过，无 warning；`swift build -c release`：通过，无 warning。
+- `scripts/build-app.sh release`：通过；`codesign --verify --deep --strict build/StatsBar.app`：通过。
+- GPUSampler 独立 probe（编译真实源文件 + 探针）：`sample()` 首次返回 nil，之后每 5s 更新；实测 usage 21–31%、GPU 温度 54–77℃、GPU 338MHz、P 集群 3.8–4.5GHz，读取延迟 0.000s（非阻塞）。
+- GPU 数据源负载响应（同源 asmetrics CLI，本机 M4）：空载 `gpu_mhz=338 / active=46% / gpu_temp=56.9℃ / pkg=0.55W`；Metal compute 负载（12s、约 5059 次 command buffer）期间 `gpu_mhz=1469 / active=100% / gpu_temp=63.9℃ / pkg=5.12W`，频率与占用随负载单调上升，量级与 powermetrics 口径一致。
+- 离屏渲染（临时 DevCardRender harness，交付前已移除）：CPU 弹窗自上而下为圆环卡（CPU 53%/4.46GHz、GPU 36%/0.34GHz、弧长与使用率一致）→ CPU 曲线卡 → GPU 曲线卡（副指标 `71° · 0.34GHz`）→ 核心使用率 → Top10 CPU；磁盘弹窗为硬盘曲线 + Top10 磁盘（ChatGPT 写 4.17MB/s 居首，按读+写排序）；网络弹窗为网络曲线 + Top10 网络（codex 下载 89.3KB/s 居首，按下载+上传排序）。
+- 菜单栏合并项离屏渲染（最终两空格实现，4× 放大三组样本）：`100%  100%` 位图 93×16pt、与项宽 93pt 一致且不裁切不缩放；`23%  45%`、`5%  100%` 均按“CPU 值 + 两个空格 + GPU 值”绘制；内存/网络项宽度仍为 30pt；Accessibility Value 为 `CPU 23% / GPU 45%`。
+- 历史库迁移 probe：旧 schema（无 `gpu` 列）打开后自动 `ALTER TABLE` 给 `samples`/`samples_minute` 补 `gpu REAL`，写入 `usage=0.42` 的记录后 `fetch(.gpu)` 返回 42.0；真实库中两表已有 `gpu` 列并有 1166 条非空 GPU 记录（最高 54.8%）。
+- nettop 生命周期 probe（直接编译真实 sampler）：采样中 `pgrep -P <pid>` 可见 `nettop` 子进程 → `stop()` 后子进程为空且列表回调清空 → 重复 `stop()` / 再次 `start()`+`stop()` 均无残留；应用运行且弹窗关闭时全机 `nettop` 进程数为 0。
+- 常驻资源同口径对照（同机、同一时段各 45–50s）：裸二进制直跑 基线 2.2% → 本轮 2.3%；`open` 启动 .app 基线 5.2% → 本轮 4.4%；RSS 基线约 98MB、本轮约 102MB。弹窗关闭时无 nettop 子进程，未观察到常驻 CPU/内存增长。
+- 未自动化验证：GPU 数值/温度与 iStat Menus 的逐项人工对照（数据源同为 IOReport + SMC，温度口径为 `Tg*` 传感器均值，已做空载/负载量级核对）；真机点开菜单栏项与弹窗的鼠标交互、hover 视觉仍建议人工点验一次。
+
+## 状态栏合并项收窄、网络 Top10 缓存与卡片开关/排序（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- CPU+GPU 合并项宽度从按最大值实测的 93pt 改为固定 `NSStatusItem.length = 50pt`，用户设置的图标间距照常叠加（本机间距 12pt，实际 62pt）；12pt 位图交由状态栏按钮等比缩小到项宽，常用数值与 `100%  100%` 都完整显示、无裁切，有效字号约 6.5pt。
+- 网络 Top10“缓存优先”：打开弹窗先渲染内存中的上次快照并显示 subtle 的“更新中…”，首个 live 采样到达后无缝替换；快照（按下载+上传排序取前 20）持久化到 UserDefaults，冷启动后首次打开即可显示；nettop 仍仅弹窗打开时启动、关闭即 kill。
+- 每张卡片独立开关：CPU（圆环卡片 / CPU 历史曲线 / GPU 历史曲线 / 核心使用率 / Top10 CPU 进程）、内存（历史曲线 / 内存分类 / Top10 内存进程）、硬盘（历史曲线 / Top10 磁盘进程）、网络（历史曲线 / Top10 网络进程）；每个弹窗至少保留一张可见卡片，最后一张可见卡片的开关置灰。
+- 设置各指标分区改为同一份“卡片列表”承载开关与排序：每行 = 卡片名 + ↑/↓ + Switch，顶/底端箭头置灰；行顺序即弹窗卡片顺序，弹窗跳过隐藏卡片。
+
+### 实现方式
+
+- 新增 `Sources/StatsBar/Models/DetailCards.swift`：`DetailCard` 协议（`CaseIterable + Identifiable + RawRepresentable<String>`）、四个卡片枚举、`CardPreference`（id + visible）与泛型 `CardPreferences`（`visibleCards`/`setVisible`/`move`/`normalize`；normalize 负责补全新卡片、去重、保证至少一张可见）。
+- 四个 `*DetailSettings` 只存储 `cards`，手写 `init(from:)` 兼容 v3 的旧字段（CPU `showOverview` 同时映射 CPU/GPU 两张历史卡、`showCores`/`showTopProcesses` 各映射一张；内存 `showBreakdown`；硬盘/网络更早的 `showCapacity/showReadRate/showWriteRate`、`showDownloadRate/showUploadRate` 映射历史卡）；`SettingsStore.schemaVersion` 3 → 4，新增泛型 `updateCards(_:_:)`，`AppSettings.normalized()` 统一 normalize 四组卡片。
+- `SettingsView` 四个分区改用 `detailCardList`/`detailCardRow`（名称 + ↑/↓ + Switch，`canHide` 为假时开关禁用）。
+- `MetricDetailView` 按 `settings.<metric>.cards.visibleCards` 顺序 `ForEach` 渲染并跳过隐藏卡片；`StatusItemController.updateProcessSampling` 改为按卡片可见性 gating：隐藏 Top10 卡片时不再采样进程、也不再启动 nettop。
+- 新增 `Sources/StatsBar/Store/NetworkProcessCache.swift`：UserDefaults 存 Top20（2 秒节流 + `flush()`），`SystemMonitor` 冷启动载入缓存、新增 `networkProcessesAreLive` 标记 live 状态，停止采样时保留快照只把 live 置回 false。
+- `StatusItemController.statusContentWidth(.cpu)` 固定返回 50pt（合并项位图仍按 12pt 最大值绘制，供按钮等比缩放）。
+
+### 遇到的问题
+
+- 状态栏按钮无法离屏截图：`NSStatusBarButton.cacheDisplay` 与其所在 window 的 contentView 截图均返回空白，改为打印真实几何（button 50×22、图片 93×16、`imageScaling = .scaleProportionallyDown`）并用等比缩放预览渲染核对；50pt 缩放系数 0.54、62pt 为 0.67。
+- 50pt 下 12pt 字号必然缩到约 6.5pt：用户给出的常用样例（`26%  20%`、`5%  100%`）在 12pt 下文本本身就有约 60–61pt 宽，加图标后约 77pt，50pt 内只能等比缩小（不裁切）；如希望字号更大，只能去掉图标/百分号或放宽宽度，已记录为待用户决定的取舍。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 迁移探针（真实 `SettingsStore` + 独立 UserDefaults 域）：v3 快照 `cpu{showOverview:false,showCores:true,showTopProcesses:false}` → v4 `["ring","cores"]`；`memory{showOverview:true,showBreakdown:false,showTopProcesses:true}` → `["history","topProcesses"]`；`disk{showOverview:false}` → `["topProcesses"]`；`network{showOverview:true}` → `["history","topProcesses"]`；`iconSpacing`/时间范围保留，persistedVersion=4。
+- 卡片规则探针：隐藏到只剩一张时再次隐藏被拒绝（仍为 `["cpuHistory"]`）；顶部 ↑ 无效果、↓ 生效；重新打开可见性计数恢复。
+- 网络缓存探针：写入后从 UserDefaults 重新加载一致；冷启动 `networkProcesses.count=2`、`live=false`。
+- 网络缓存集成探针（真实 `SystemMonitor` + nettop）：开始前 0 行/未 live/缓存为空；7 秒后 30 行、`live=true`、缓存 20 条（CodexPlusPlus 等按总量排序）；停止后保留 30 行、`live=false`、缓存仍在，且全机无 nettop 残留。
+- 离屏渲染：自定义顺序（GPU 历史置顶、圆环隐藏）的 CPU 弹窗按序渲染并跳过隐藏卡；内存（隐藏分类）、硬盘（仅 Top10 磁盘）、网络（缓存行 + 右上角“更新中…”）均正常；设置页 CPU 分区显示卡片名/↑↓/开关，隐藏卡的开关为关。
+- 50pt 合并项：等比缩放预览下 `26%  20%`、`5%  100%`、`100%  100%` 在 50pt 与 62pt 两档均完整显示、无裁切（缩放系数 0.54 / 0.67）。
+- 真实用户设置迁移：本机 `com.example.StatsBar` 快照已从 v3 升到 v4（`iconSpacing = 12` 保留，CPU 卡片 `ring/cpuHistory/gpuHistory/topProcesses` 可见、`cores` 隐藏），说明迁移保留用户既有选择。
+- 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.6% CPU / 118MB RSS，与上一轮同口径基线（5.2% / 约 98MB）无明显增长；`nettop` 进程数为 0。
+- 未自动化验证：50pt 合并项与卡片开关/排序的真机鼠标操作与观感（状态栏按钮无法离屏截图），建议人工点验一次字号是否可接受。
+
+## 状态栏合并项字号与间距修正（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- CPU+GPU 合并项改回与内存/硬盘项完全相同的字体（11pt `monospacedDigitSystemFont(weight: .medium)`），不再缩小。
+- 取消“固定 50pt”：四项状态栏项宽度改为“实际内容宽 + 用户图标间距”，内容按 1:1 渲染（不再被按钮等比缩小）——因此合并项与内存/硬盘字号视觉一致、四项间距恒等于用户设置的间距、内容结束后不再有多余空白。
+- 合并项内容仍为 `[cpu 图标] CPU%  GPU%`（CPU 值后两个空格），以 `100%  100%` 为上限基准，1:1 渲染不裁切。
+
+### 实现方式
+
+- `StatusItemController.statusFont`：`.cpu` 与 `.memory/.disk` 合并为同一分支（11pt medium）。
+- `cpuStatusImage` 改为按实际文本宽度（`ceil(textSize.width)`）生成位图，不再按最大值填充空白。
+- `updateStatusItems` 每次采样后按 `image.size.width + statusItemExtraSpacing(for:)` 设置 `NSStatusItem.length`（差值 > 0.5pt 才写入，避免无谓布局）；`measuredStatusWidths` 记录当前宽度，供首次采样前（用上限宽度兜底）与间距变更时复用。
+- `statusContentWidth(for:)` = 已测宽度 ?? 上限宽度（CPU `100%  100%`、内存/硬盘 `100%`、网络 `↑1000.0`）。
+- 网络项同样改为内容宽度（不再固定 30pt），四项间距保持一致。
+
+### 遇到的问题
+
+- 根因确认：状态栏按钮会把超过 `NSStatusItem.length` 的图片等比缩小（用 `NSButtonCell.imageRect(forBounds:)` 实测：30pt 项 + 41pt 图片 → 0.73 倍；50pt 项 + 93pt 图片 → 0.54 倍），这既是此前“合并项字号偏小”的原因，也让固定 30pt 的内存/硬盘项在间距较小时被压小。改为“项宽 = 内容宽 + 间距”后四项均为 1:1 渲染（scale = 1.00），字号与间距才真正一致。
+- 内容宽度会随数值位数变化（如 9% → 10%）改变几 pt，这是“宽度必须与内容匹配、不留空白”的必然结果；`monospacedDigit` 只保证数字本身不抖动。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 真实控制器几何探针（iconSpacing = 12、实时采样 7.5s）：`cpu length=85/image=73`、`memory 54/42`、`disk 54/42`、`network 29/29`，四项 `imageRect.width == image.size.width`、缩放均为 `1.00`（无裁剪、无缩小），相邻项视觉间距恒为 12pt。
+- 菜单栏模拟条（同一批真实图片、1:1、按设置间距拼版）离屏渲染：`🖥 15%  19%` 与内存 `44%`、硬盘 `82%` 字号视觉一致，四项间距均匀，合并项末尾无空白。
+- 上限基准：11pt 下 `100%  100%` 文本约 71pt + 图标 16pt = 87pt 位图，item = 87 + 间距，1:1 渲染，`100%  100%` 不裁切。
+- 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.4% CPU / 99MB RSS，与上一轮同口径（4.6% / 118MB）无增长；`nettop` 进程数 0。
+- 未自动化验证：真机菜单栏观感（状态栏按钮无法离屏截图、本机 screencapture 无权限），建议人工确认字号与间距。
+
+## 状态栏数值定宽，消除位数变化跳动（2026-10-07，分支 codex/gpu-monitor）
+
+### 功能
+
+- 百分比类（CPU、GPU、内存、硬盘）数值统一补位到 2 位数字宽，不足位左侧补 figure space（U+2007，实测与数字等宽）：`" 9%"`、`"23%"`；`100%` 为 3 位，仅满载时出现轻微位移。
+- CPU+GPU 合并项两个值各自补位，中间保持两个空格分隔。
+- 网络速率数字部分恒为 4 字符、右对齐、自适应精度：`< 99.95` 用 `%.1f`（`" 1.0"`、`"23.4"`），`≥ 99.95` 用 `%.0f`（`" 345"`、`"1023"`），后接单字符单位 K/M/G/T/P；↑ / ↓ 上下两行结构不变。
+- ToolTip / Accessibility 仍显示实际数值，不受补位影响。
+
+### 实现方式
+
+- `StatusItemController` 新增 `statusPercentagePadding`（运行时实测 figure space 与数字宽度，等宽才使用，否则回退普通空格）与 `paddedStatusPercentage(_:)`（只处理以 `%` 结尾且不足两位的文本，`--`、`100%` 原样返回）；`metricStatusImage`/`cpuStatusImage` 在绘制时使用补位文本，缓存键与 tooltip 仍用原值。
+- 网络项字体由 `monospacedDigitSystemFont` 改为 `monospacedSystemFont`（SF Mono，9pt）：实测 SF 比例字体中小数点与空格并不与数字等宽（`" 1.0"=17.573` vs `"23.4"=20.925` vs `" 345"=20.540`），无法靠字符补位做到等宽；SF Mono 下所有字符（含 ↑ ↓ . 空格 K/M）均为 5.563pt，6 字符行恒等宽。
+- `ByteFormatting.compactStatusRate` 改为固定 4 字符数字域（右对齐、`< 99.95` 判据）+ 单字符单位，原有 K→P 进位逻辑不变。
+
+### 遇到的问题
+
+- 直接用 `%4.1f` 格式化在 SF 比例字体下并不等宽（见上），且前导空格比数字窄；改为 figure space（百分比）+ SF Mono（网络）后才真正恒宽。
+- 99.95 边界：`%.1f` 会把 99.95 舍入为 `"100.0"`（5 字符）撑宽，因此必须用 `< 99.95` 切到整数分支（`" 100"`）。
+
+### 验证
+
+- `swift package clean && swift build`、`swift build -c release`：通过，0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict`：通过。
+- 离屏测量（调用真实绘制代码）：内存/硬盘 `9%`、`10%`、`99%` 位图均为 42.000pt，`100%` 为 49.000pt；合并项 `9%/45%`、`23%/5%`、`23%/45%` 均为 73.000pt（`100%/100%` 为 87.000pt）。
+- 网络（9pt SF Mono）：`" 0.0K"`、`" 1.0K"`、`"23.4K"`、`" 346K"`、`"1000K"`、`"12.3M"` 等文本宽度全部 27.817pt，位图恒为 34.000×20.000pt（高度 20pt 说明仍是 ↑/↓ 两行）。
+- 拼版离屏渲染：`9%` 与 `23%`、合并项两种取值、五组网络样例（含 `↑12.3M/↓1000K`）并排宽度一致、无跳动，网络保持上下两行。
+- 常驻资源：新 Release `.app`（`open` 启动、弹窗关闭）稳态约 4.3% CPU / 99MB RSS，与上一轮同口径（4.4% / 99MB）持平；`nettop` 进程数 0。
+- 未自动化验证：真机菜单栏观察（状态栏按钮无法离屏截图、本机 screencapture 无权限），建议人工确认 9%↔10%、几 KB↔几百 KB 波动时各项无位移。

@@ -37,23 +37,104 @@ enum MonitorMetric: String, CaseIterable, Codable, Identifiable {
 }
 
 struct CPUDetailSettings: Codable, Equatable {
-    var showOverview = true
-    var showCores = true
-    var showTopProcesses = true
-}
-
-struct MemoryDetailSettings: Codable, Equatable {
-    var showOverview = true
-    var showBreakdown = true
-    var showTopProcesses = true
-}
-
-struct DiskDetailSettings: Codable, Equatable {
-    var showOverview = true
+    var cards = CardPreferences<CPUDetailCard>()
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case cards
+        case showOverview
+        case showCores
+        case showTopProcesses
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let cards = try? container.decode(CardPreferences<CPUDetailCard>.self, forKey: .cards) {
+            self.cards = cards
+        } else {
+            var cards = CardPreferences<CPUDetailCard>()
+            let showOverview = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showOverview
+            ) ?? true
+            let showCores = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showCores
+            ) ?? true
+            let showTopProcesses = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showTopProcesses
+            ) ?? true
+            cards.setVisible(showOverview, for: .cpuHistory)
+            cards.setVisible(showOverview, for: .gpuHistory)
+            cards.setVisible(showCores, for: .cores)
+            cards.setVisible(showTopProcesses, for: .topProcesses)
+            self.cards = cards
+        }
+        self.cards.normalize()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(cards, forKey: .cards)
+    }
+}
+
+struct MemoryDetailSettings: Codable, Equatable {
+    var cards = CardPreferences<MemoryDetailCard>()
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case cards
+        case showOverview
+        case showBreakdown
+        case showTopProcesses
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let cards = try? container.decode(
+            CardPreferences<MemoryDetailCard>.self,
+            forKey: .cards
+        ) {
+            self.cards = cards
+        } else {
+            var cards = CardPreferences<MemoryDetailCard>()
+            let showOverview = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showOverview
+            ) ?? true
+            let showBreakdown = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showBreakdown
+            ) ?? true
+            let showTopProcesses = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showTopProcesses
+            ) ?? true
+            cards.setVisible(showOverview, for: .history)
+            cards.setVisible(showBreakdown, for: .breakdown)
+            cards.setVisible(showTopProcesses, for: .topProcesses)
+            self.cards = cards
+        }
+        self.cards.normalize()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(cards, forKey: .cards)
+    }
+}
+
+struct DiskDetailSettings: Codable, Equatable {
+    var cards = CardPreferences<DiskDetailCard>()
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case cards
         case showOverview
         case showCapacity
         case showReadRate
@@ -62,29 +143,50 @@ struct DiskDetailSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let showOverview = try container.decodeIfPresent(Bool.self, forKey: .showOverview) {
-            self.showOverview = showOverview
-            return
+        if let cards = try? container.decode(CardPreferences<DiskDetailCard>.self, forKey: .cards) {
+            self.cards = cards
+        } else {
+            var cards = CardPreferences<DiskDetailCard>()
+            let historyVisible: Bool
+            if let showOverview = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showOverview
+            ) {
+                historyVisible = showOverview
+            } else {
+                let showCapacity = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .showCapacity
+                ) ?? true
+                let showReadRate = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .showReadRate
+                ) ?? true
+                let showWriteRate = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .showWriteRate
+                ) ?? true
+                historyVisible = showCapacity || showReadRate || showWriteRate
+            }
+            cards.setVisible(historyVisible, for: .history)
+            self.cards = cards
         }
-
-        let showCapacity = try container.decodeIfPresent(Bool.self, forKey: .showCapacity) ?? true
-        let showReadRate = try container.decodeIfPresent(Bool.self, forKey: .showReadRate) ?? true
-        let showWriteRate = try container.decodeIfPresent(Bool.self, forKey: .showWriteRate) ?? true
-        showOverview = showCapacity || showReadRate || showWriteRate
+        self.cards.normalize()
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(showOverview, forKey: .showOverview)
+        try container.encode(cards, forKey: .cards)
     }
 }
 
 struct NetworkDetailSettings: Codable, Equatable {
-    var showOverview = true
+    var cards = CardPreferences<NetworkDetailCard>()
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case cards
         case showOverview
         case showDownloadRate
         case showUploadRate
@@ -92,25 +194,39 @@ struct NetworkDetailSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let showOverview = try container.decodeIfPresent(Bool.self, forKey: .showOverview) {
-            self.showOverview = showOverview
-            return
+        if let cards = try? container.decode(
+            CardPreferences<NetworkDetailCard>.self,
+            forKey: .cards
+        ) {
+            self.cards = cards
+        } else {
+            var cards = CardPreferences<NetworkDetailCard>()
+            let historyVisible: Bool
+            if let showOverview = try container.decodeIfPresent(
+                Bool.self,
+                forKey: .showOverview
+            ) {
+                historyVisible = showOverview
+            } else {
+                let showDownloadRate = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .showDownloadRate
+                ) ?? true
+                let showUploadRate = try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .showUploadRate
+                ) ?? true
+                historyVisible = showDownloadRate || showUploadRate
+            }
+            cards.setVisible(historyVisible, for: .history)
+            self.cards = cards
         }
-
-        let showDownloadRate = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .showDownloadRate
-        ) ?? true
-        let showUploadRate = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .showUploadRate
-        ) ?? true
-        showOverview = showDownloadRate || showUploadRate
+        self.cards.normalize()
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(showOverview, forKey: .showOverview)
+        try container.encode(cards, forKey: .cards)
     }
 }
 
@@ -183,6 +299,10 @@ struct AppSettings: Codable, Equatable {
         if result.enabledMetrics.isEmpty {
             result.enabledMetrics = [.cpu]
         }
+        result.cpu.cards.normalize()
+        result.memory.cards.normalize()
+        result.disk.cards.normalize()
+        result.network.cards.normalize()
         result.radialLauncher.pinnedItems = Array(
             result.radialLauncher.pinnedItems.prefix(RadialLauncherSettings.maxItemCount)
         )
@@ -195,7 +315,7 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var settings: AppSettings
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 3
+    private static let schemaVersion = 4
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
@@ -241,6 +361,15 @@ final class SettingsStore: ObservableObject {
             } else if settings.enabledMetrics.count > 1 {
                 settings.enabledMetrics.remove(metric)
             }
+        }
+    }
+
+    func updateCards<Card: DetailCard>(
+        _ keyPath: WritableKeyPath<AppSettings, CardPreferences<Card>>,
+        _ mutation: (inout CardPreferences<Card>) -> Void
+    ) {
+        update { settings in
+            mutation(&settings[keyPath: keyPath])
         }
     }
 

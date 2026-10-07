@@ -8,6 +8,15 @@
         "revision" : "a3cf605d7a96f6ff50e04fcb6dea6e2613cfcbe4",
         "version" : "0.2.1"
       }
+    },
+    {
+      "identity" : "swift-soc-metrics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/goodolclint/swift-soc-metrics",
+      "state" : {
+        "revision" : "e1a5fc4b1d9edd196409e1878da464b036a1584f",
+        "version" : "0.4.0"
+      }
     }
   ],
   "version" : 2

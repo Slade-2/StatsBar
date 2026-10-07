@@ -16,6 +16,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var previousLayout: StatusBarLayout?
     private var statusImageKeys: [MonitorMetric: String] = [:]
     private var statusImages: [MonitorMetric: NSImage] = [:]
+    private var measuredStatusWidths: [MonitorMetric: CGFloat] = [:]
     private var outsideClickLocalMonitor: Any?
     private weak var currentPopoverWindow: NSWindow?
 
@@ -92,7 +93,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func rebuildStatusItems(using settings: AppSettings) {
-        monitor.setProcessSamplingEnabled(false)
+        stopDetailSampling()
         currentPopoverMetric = nil
         popoverState.visibleMetric = nil
 
@@ -105,6 +106,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         removeOutsideClickMonitor()
         statusItems.removeAll()
         popovers.removeAll()
+        measuredStatusWidths.removeAll()
 
         let metrics = settings.orderedEnabledMetrics
         for (index, metric) in metrics.enumerated() {
@@ -208,7 +210,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             popovers[currentPopoverMetric] = nil
             self.currentPopoverMetric = nil
             popoverState.visibleMetric = nil
-            monitor.setProcessSamplingEnabled(false)
+            stopDetailSampling()
         }
 
         let popover = makePopover(for: metric)
@@ -327,24 +329,33 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         for (metric, statusItem) in statusItems {
             guard let button = statusItem.button else { continue }
 
+            let image: NSImage
             switch metric {
             case .cpu:
-                let value = metrics.cpu.map {
+                let cpuValue = metrics.cpu.map {
                     ByteFormatting.percentage($0.total)
                 } ?? "--"
-                button.image = metricStatusImage(metric: metric, value: value)
-                updateAccessibility(for: button, metric: metric, value: "CPU \(value)")
+                let gpuValue = metrics.gpu?.usage.map {
+                    ByteFormatting.percentage($0)
+                } ?? "--"
+                image = cpuStatusImage(cpu: cpuValue, gpu: gpuValue)
+                updateAccessibility(
+                    for: button,
+                    metric: metric,
+                    value: "CPU \(cpuValue) / GPU \(gpuValue)",
+                    toolTip: "CPU \(cpuValue) / GPU \(gpuValue)"
+                )
             case .memory:
                 let value = metrics.memory.map {
                     ByteFormatting.percentage($0.pressure)
                 } ?? "--"
-                button.image = metricStatusImage(metric: metric, value: value)
+                image = metricStatusImage(metric: metric, value: value)
                 updateAccessibility(for: button, metric: metric, value: "内存 \(value)")
             case .disk:
                 let value = metrics.disk.map {
                     ByteFormatting.percentage($0.usage)
                 } ?? "--"
-                button.image = metricStatusImage(metric: metric, value: value)
+                image = metricStatusImage(metric: metric, value: value)
                 updateAccessibility(for: button, metric: metric, value: "硬盘 \(value)")
             case .network:
                 let download = ByteFormatting.compactStatusRate(
@@ -353,14 +364,30 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 let upload = ByteFormatting.compactStatusRate(
                     metrics.network?.uploadBytesPerSecond ?? 0
                 )
-                button.image = networkStatusImage(download: download, upload: upload)
+                image = networkStatusImage(download: download, upload: upload)
                 updateAccessibility(
                     for: button,
                     metric: metric,
                     value: "下载 \(ByteFormatting.statusRate(metrics.network?.downloadBytesPerSecond ?? 0))，上传 \(ByteFormatting.statusRate(metrics.network?.uploadBytesPerSecond ?? 0))"
                 )
             }
+
+            button.image = image
+            measuredStatusWidths[metric] = image.size.width
+            let length = image.size.width + statusItemExtraSpacing(for: metric)
+            if abs(statusItem.length - length) > 0.5 {
+                statusItem.length = length
+            }
         }
+    }
+
+    /// Extra gap appended to an item so neighbours keep the configured spacing.
+    private func statusItemExtraSpacing(for metric: MonitorMetric) -> CGFloat {
+        let layout = previousLayout ?? StatusBarLayout(
+            metrics: settingsStore.settings.orderedEnabledMetrics,
+            spacing: settingsStore.settings.iconSpacing
+        )
+        return layout.metrics.last == metric ? 0 : CGFloat(layout.spacing)
     }
 
     private func metricStatusImage(metric: MonitorMetric, value: String) -> NSImage {
@@ -370,7 +397,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 .font: font,
                 .foregroundColor: NSColor.black
             ]
-            let text = value as NSString
+            let text = paddedStatusPercentage(value) as NSString
             let textSize = text.size(withAttributes: attributes)
             let iconSize = NSSize(width: 13, height: 13)
             let iconGap: CGFloat = 3
@@ -381,6 +408,54 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             let symbol = NSImage(
                 systemSymbolName: metric.symbolName,
                 accessibilityDescription: metric.title
+            )?.withSymbolConfiguration(
+                NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            )
+
+            return templateImage(size: imageSize) { _ in
+                symbol?.draw(
+                    in: NSRect(
+                        x: 0,
+                        y: (imageSize.height - iconSize.height) / 2,
+                        width: iconSize.width,
+                        height: iconSize.height
+                    ),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1,
+                    respectFlipped: false,
+                    hints: nil
+                )
+                text.draw(
+                    at: NSPoint(
+                        x: iconSize.width + iconGap,
+                        y: (imageSize.height - textSize.height) / 2
+                    ),
+                    withAttributes: attributes
+                )
+                return true
+            }
+        }
+    }
+
+    private func cpuStatusImage(cpu: String, gpu: String) -> NSImage {
+        cachedStatusImage(for: .cpu, key: "\(cpu)|\(gpu)") {
+            let font = statusFont(for: .cpu)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.black
+            ]
+            let text = "\(paddedStatusPercentage(cpu))  \(paddedStatusPercentage(gpu))" as NSString
+            let iconSize = NSSize(width: 13, height: 13)
+            let iconGap: CGFloat = 3
+            let textSize = text.size(withAttributes: attributes)
+            let imageSize = NSSize(
+                width: iconSize.width + iconGap + ceil(textSize.width),
+                height: 16
+            )
+            let symbol = NSImage(
+                systemSymbolName: MonitorMetric.cpu.symbolName,
+                accessibilityDescription: MonitorMetric.cpu.title
             )?.withSymbolConfiguration(
                 NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
             )
@@ -499,9 +574,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func updateAccessibility(
         for button: NSStatusBarButton,
         metric: MonitorMetric,
-        value: String
+        value: String,
+        toolTip: String? = nil
     ) {
-        button.toolTip = "StatsBar \(metric.title)：\(value)"
+        button.toolTip = toolTip ?? "StatsBar \(metric.title)：\(value)"
         button.setAccessibilityLabel(metric.title)
         button.setAccessibilityValue(value)
     }
@@ -517,9 +593,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         currentPopoverMetric = nil
         popoverState.visibleMetric = nil
-        monitor.setProcessSamplingEnabled(false)
+        stopDetailSampling()
         closedPopover.contentViewController = nil
         popovers[metric] = nil
+    }
+
+    private func stopDetailSampling() {
+        monitor.setProcessSamplingEnabled(false)
+        monitor.setNetworkProcessSamplingEnabled(false)
     }
 
     private func updateProcessSampling(
@@ -529,13 +610,18 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let needsProcesses: Bool
         switch metric {
         case .cpu:
-            needsProcesses = settings.cpu.showTopProcesses
+            needsProcesses = settings.cpu.cards.isVisible(.topProcesses)
         case .memory:
-            needsProcesses = settings.memory.showTopProcesses
-        case .disk, .network, nil:
+            needsProcesses = settings.memory.cards.isVisible(.topProcesses)
+        case .disk:
+            needsProcesses = settings.disk.cards.isVisible(.topProcesses)
+        case .network, nil:
             needsProcesses = false
         }
         monitor.setProcessSamplingEnabled(needsProcesses)
+        monitor.setNetworkProcessSamplingEnabled(
+            metric == .network && settings.network.cards.isVisible(.topProcesses)
+        )
     }
 
     private func metric(for tag: Int) -> MonitorMetric? {
@@ -544,14 +630,53 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return metrics[tag]
     }
 
-    private func statusContentWidth(for _: MonitorMetric) -> CGFloat {
-        30
+    private func statusContentWidth(for metric: MonitorMetric) -> CGFloat {
+        measuredStatusWidths[metric] ?? maximumStatusContentWidth(for: metric)
+    }
+
+    /// Widest content an item can show, used until the first sample arrives.
+    private func maximumStatusContentWidth(for metric: MonitorMetric) -> CGFloat {
+        let font = statusFont(for: metric)
+        let text: String
+        switch metric {
+        case .cpu:
+            text = "100%  100%"
+        case .memory, .disk:
+            text = "100%"
+        case .network:
+            text = "↑1023K"
+        }
+        return 13 + 3 + ceil(
+            (text as NSString).size(withAttributes: [.font: font]).width
+        )
+    }
+
+    /// Leading pad that is exactly as wide as a digit, so one- and two-digit
+    /// percentages share the same width.
+    private static let statusPercentagePadding: String = {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let figureSpaceWidth = ("\u{2007}" as NSString)
+            .size(withAttributes: [.font: font]).width
+        return abs(figureSpaceWidth - digitWidth) < 0.01 ? "\u{2007}" : " "
+    }()
+
+    /// Pads `9%` to `" 9%"` so the value keeps a two-digit field; `100%` and
+    /// non-percentage placeholders are returned unchanged.
+    private func paddedStatusPercentage(_ text: String) -> String {
+        guard text.hasSuffix("%") else { return text }
+        let digits = text.dropLast()
+        guard digits.count < 2 else { return text }
+        return Self.statusPercentagePadding + text
     }
 
     private func statusFont(for metric: MonitorMetric) -> NSFont {
-        metric == .network
-            ? .monospacedDigitSystemFont(ofSize: 9, weight: .medium)
-            : .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        switch metric {
+        case .network:
+            return .monospacedSystemFont(ofSize: 9, weight: .medium)
+        case .cpu, .memory, .disk:
+            return .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        }
     }
 
     private func preferredEdge(for button: NSStatusBarButton) -> NSRectEdge {

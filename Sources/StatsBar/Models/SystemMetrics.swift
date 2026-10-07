@@ -56,11 +56,19 @@ struct NetworkUsage {
     let uploadBytesPerSecond: Double
 }
 
+struct GPUUsage {
+    let usage: Double?
+    let temperatureCelsius: Double?
+    let frequencyMHz: Double?
+}
+
 struct ProcessUsage: Identifiable, Equatable {
     let pid: pid_t
     let name: String
     let cpuUsage: Double
     let memoryBytes: UInt64
+    let diskReadBytesPerSecond: Double
+    let diskWriteBytesPerSecond: Double
 
     var id: pid_t { pid }
 }
@@ -71,6 +79,8 @@ struct SystemMetrics {
     var disk: DiskUsage?
     var network: NetworkUsage?
     var sensors: SensorUsage?
+    var gpu: GPUUsage?
+    var cpuPClusterFrequencyMHz: Double?
     var processes: [ProcessUsage] = []
     var sampledAt = Date()
 }

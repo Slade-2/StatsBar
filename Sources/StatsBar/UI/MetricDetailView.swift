@@ -41,72 +41,111 @@ struct MetricDetailView: View {
 
     @ViewBuilder
     private var cpuContent: some View {
-        let settings = settingsStore.settings.cpu
-        let hasContent = settings.showOverview || settings.showCores || settings.showTopProcesses
+        let cards = settingsStore.settings.cpu.cards
 
-        if hasContent {
-            if settings.showOverview, popoverState.visibleMetric == metric {
-                historyOverviewCard(.cpu)
-            }
-            if settings.showCores {
-                cpuCoresCard
-            }
-            if settings.showTopProcesses {
-                processListCard(.cpu)
-            }
-        } else {
+        if cards.visibleCards.isEmpty {
             emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .ring:
+                    ringGaugeCard
+                case .cpuHistory:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.cpu)
+                    }
+                case .gpuHistory:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.gpu)
+                    }
+                case .cores:
+                    cpuCoresCard
+                case .topProcesses:
+                    processListCard(.cpu)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var memoryContent: some View {
-        let settings = settingsStore.settings.memory
-        let hasContent = settings.showOverview || settings.showBreakdown || settings.showTopProcesses
+        let cards = settingsStore.settings.memory.cards
 
-        if hasContent {
-            if settings.showOverview, popoverState.visibleMetric == metric {
-                historyOverviewCard(.memory)
-            }
-            if settings.showBreakdown {
-                memoryBreakdownCard
-            }
-            if settings.showTopProcesses {
-                processListCard(.memory)
-            }
-        } else {
+        if cards.visibleCards.isEmpty {
             emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.memory)
+                    }
+                case .breakdown:
+                    memoryBreakdownCard
+                case .topProcesses:
+                    processListCard(.memory)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var diskContent: some View {
-        let settings = settingsStore.settings.disk
+        let cards = settingsStore.settings.disk.cards
 
-        if settings.showOverview, popoverState.visibleMetric == metric {
-            historyOverviewCard(.disk)
-        } else {
+        if cards.visibleCards.isEmpty {
             emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.disk)
+                    }
+                case .topProcesses:
+                    processListCard(.disk)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var networkContent: some View {
-        let settings = settingsStore.settings.network
+        let cards = settingsStore.settings.network.cards
 
-        if settings.showOverview, popoverState.visibleMetric == metric {
-            historyOverviewCard(.network)
-        } else {
+        if cards.visibleCards.isEmpty {
             emptyContentCard
+        } else {
+            ForEach(cards.visibleCards) { card in
+                switch card {
+                case .history:
+                    if popoverState.visibleMetric == metric {
+                        historyOverviewCard(.network)
+                    }
+                case .topProcesses:
+                    networkProcessCard
+                }
+            }
         }
     }
 
-    private func historyOverviewCard(_ metric: MonitorMetric) -> some View {
+    private func historyOverviewCard(_ metric: HistoryCardMetric) -> some View {
         HistoryOverviewCard(
             historyStore: historyStore,
             metrics: monitor.metrics,
             metric: metric,
             timeRange: settingsStore.settings.historyTimeRange
+        )
+    }
+
+    private var ringGaugeCard: some View {
+        RingGaugeCard(
+            cpuUsage: monitor.metrics.cpu?.total,
+            cpuTemperature: monitor.metrics.sensors?.temperatureCelsius,
+            cpuFrequencyMHz: monitor.metrics.cpuPClusterFrequencyMHz,
+            gpuUsage: monitor.metrics.gpu?.usage,
+            gpuTemperature: monitor.metrics.gpu?.temperatureCelsius,
+            gpuFrequencyMHz: monitor.metrics.gpu?.frequencyMHz
         )
     }
 
@@ -184,7 +223,7 @@ struct MetricDetailView: View {
 
     private func processListCard(_ ranking: ProcessRanking) -> some View {
         card(
-            title: ranking == .cpu ? "Top10 CPU 进程" : "Top10 内存进程",
+            title: ranking.title,
             systemImage: "list.number",
             summaryLabel: nil,
             summaryValue: nil
@@ -215,8 +254,19 @@ struct MetricDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("PID")
                 .frame(width: 58, alignment: .trailing)
-            Text(ranking == .cpu ? "CPU" : "内存")
-                .frame(width: ranking == .cpu ? 58 : 76, alignment: .trailing)
+            switch ranking {
+            case .cpu:
+                Text("CPU")
+                    .frame(width: 58, alignment: .trailing)
+            case .memory:
+                Text("内存")
+                    .frame(width: 76, alignment: .trailing)
+            case .disk:
+                Text("读")
+                    .frame(width: 70, alignment: .trailing)
+                Text("写")
+                    .frame(width: 70, alignment: .trailing)
+            }
         }
         .font(.system(size: 10, weight: .medium))
         .foregroundStyle(.secondary)
@@ -236,12 +286,19 @@ struct MetricDetailView: View {
             Text("\(process.pid)")
                 .frame(width: 58, alignment: .trailing)
                 .foregroundStyle(.secondary)
-            Text(
-                ranking == .cpu
-                    ? ByteFormatting.processPercentage(process.cpuUsage)
-                    : ByteFormatting.bytes(process.memoryBytes)
-            )
-            .frame(width: ranking == .cpu ? 58 : 76, alignment: .trailing)
+            switch ranking {
+            case .cpu:
+                Text(ByteFormatting.processPercentage(process.cpuUsage))
+                    .frame(width: 58, alignment: .trailing)
+            case .memory:
+                Text(ByteFormatting.bytes(process.memoryBytes))
+                    .frame(width: 76, alignment: .trailing)
+            case .disk:
+                Text(ByteFormatting.rate(process.diskReadBytesPerSecond))
+                    .frame(width: 70, alignment: .trailing)
+                Text(ByteFormatting.rate(process.diskWriteBytesPerSecond))
+                    .frame(width: 70, alignment: .trailing)
+            }
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
         .padding(.horizontal, 7)
@@ -316,7 +373,88 @@ struct MetricDetailView: View {
                 return first.cpuUsage > second.cpuUsage
             case .memory:
                 return first.memoryBytes > second.memoryBytes
+            case .disk:
+                return first.diskReadBytesPerSecond + first.diskWriteBytesPerSecond
+                    > second.diskReadBytesPerSecond + second.diskWriteBytesPerSecond
             }
+        }
+        return Array(sorted.prefix(10))
+    }
+
+    private var networkProcessCard: some View {
+        card(
+            title: "Top10 网络进程",
+            systemImage: "list.number",
+            summaryLabel: monitor.networkProcessesAreLive ? nil : "更新中…",
+            summaryValue: nil
+        ) {
+            let rows = rankedNetworkProcesses(monitor.networkProcesses)
+            if rows.isEmpty {
+                Text(monitor.networkProcessesAreLive ? "暂无数据" : "更新中…")
+                    .font(secondaryFont)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 4) {
+                    networkProcessHeader
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, process in
+                        networkProcessRow(
+                            process,
+                            isAlternate: index.isMultiple(of: 2)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private var networkProcessHeader: some View {
+        HStack(spacing: 8) {
+            Text("进程")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("PID")
+                .frame(width: 58, alignment: .trailing)
+            Text("下载")
+                .frame(width: 70, alignment: .trailing)
+            Text("上传")
+                .frame(width: 70, alignment: .trailing)
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+    }
+
+    private func networkProcessRow(
+        _ process: NetworkProcessUsage,
+        isAlternate: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(process.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(process.pid)")
+                .frame(width: 58, alignment: .trailing)
+                .foregroundStyle(.secondary)
+            Text(ByteFormatting.rate(process.downloadBytesPerSecond))
+                .frame(width: 70, alignment: .trailing)
+            Text(ByteFormatting.rate(process.uploadBytesPerSecond))
+                .frame(width: 70, alignment: .trailing)
+        }
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            isAlternate ? Color.white.opacity(0.035) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+        )
+    }
+
+    private func rankedNetworkProcesses(
+        _ processes: [NetworkProcessUsage]
+    ) -> [NetworkProcessUsage] {
+        let sorted = processes.sorted { first, second in
+            first.downloadBytesPerSecond + first.uploadBytesPerSecond
+                > second.downloadBytesPerSecond + second.uploadBytesPerSecond
         }
         return Array(sorted.prefix(10))
     }
@@ -407,6 +545,18 @@ struct MetricDetailView: View {
 private enum ProcessRanking {
     case cpu
     case memory
+    case disk
+
+    var title: String {
+        switch self {
+        case .cpu:
+            return "Top10 CPU 进程"
+        case .memory:
+            return "Top10 内存进程"
+        case .disk:
+            return "Top10 磁盘进程"
+        }
+    }
 }
 
 private struct MemorySegment: Identifiable {

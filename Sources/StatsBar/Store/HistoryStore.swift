@@ -13,6 +13,7 @@ final class HistoryStore: ObservableObject {
     private struct SampleRecord {
         let ts: Int64
         let cpu: Double?
+        let gpu: Double?
         let memory: Double?
         let memoryPressure: Double?
         let diskRead: Double?
@@ -22,6 +23,7 @@ final class HistoryStore: ObservableObject {
 
         var hasValue: Bool {
             cpu != nil
+                || gpu != nil
                 || memory != nil
                 || memoryPressure != nil
                 || diskRead != nil
@@ -102,6 +104,7 @@ final class HistoryStore: ObservableObject {
         let sample = SampleRecord(
             ts: Int64(metrics.sampledAt.timeIntervalSince1970),
             cpu: metrics.cpu.map { min(max($0.total * 100, 0), 100) },
+            gpu: metrics.gpu?.usage.map { min(max($0 * 100, 0), 100) },
             memory: metrics.memory.map { min(max($0.usage * 100, 0), 100) },
             memoryPressure: metrics.memory.map {
                 min(max($0.pressure * 100, 0), 100)
@@ -199,6 +202,8 @@ final class HistoryStore: ObservableObject {
         switch metric {
         case .cpu:
             return sample.cpu
+        case .gpu:
+            return sample.gpu
         case .memoryPressure:
             return sample.memoryPressure
         case .diskRead:
@@ -243,8 +248,8 @@ final class HistoryStore: ObservableObject {
 
         let sql = """
         INSERT OR REPLACE INTO samples
-            (ts, cpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);
+            (ts, cpu, gpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);
         """
 
         var statement: OpaquePointer?
@@ -259,12 +264,13 @@ final class HistoryStore: ObservableObject {
             sqlite3_clear_bindings(statement)
             sqlite3_bind_int64(statement, 1, sample.ts)
             bind(sample.cpu, at: 2, in: statement)
-            bind(sample.memory, at: 3, in: statement)
-            bind(sample.memoryPressure, at: 4, in: statement)
-            bind(sample.diskRead, at: 5, in: statement)
-            bind(sample.diskWrite, at: 6, in: statement)
-            bind(sample.networkUp, at: 7, in: statement)
-            bind(sample.networkDown, at: 8, in: statement)
+            bind(sample.gpu, at: 3, in: statement)
+            bind(sample.memory, at: 4, in: statement)
+            bind(sample.memoryPressure, at: 5, in: statement)
+            bind(sample.diskRead, at: 6, in: statement)
+            bind(sample.diskWrite, at: 7, in: statement)
+            bind(sample.networkUp, at: 8, in: statement)
+            bind(sample.networkDown, at: 9, in: statement)
 
             guard sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentError()
@@ -304,10 +310,11 @@ final class HistoryStore: ObservableObject {
 
         var sql = """
         INSERT INTO samples_minute
-            (ts, cpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
+            (ts, cpu, gpu, mem, mem_pressure, disk_read, disk_write, net_up, net_down)
         SELECT
             (ts / 60) * 60,
             AVG(cpu),
+            AVG(gpu),
             AVG(mem),
             AVG(mem_pressure),
             AVG(disk_read),
@@ -325,6 +332,7 @@ final class HistoryStore: ObservableObject {
         GROUP BY ts / 60
         ON CONFLICT(ts) DO UPDATE SET
             cpu = excluded.cpu,
+            gpu = excluded.gpu,
             mem = excluded.mem,
             mem_pressure = excluded.mem_pressure,
             disk_read = excluded.disk_read,
@@ -463,6 +471,7 @@ final class HistoryStore: ObservableObject {
             CREATE TABLE IF NOT EXISTS samples (
                 ts INTEGER PRIMARY KEY,
                 cpu REAL,
+                gpu REAL,
                 mem REAL,
                 mem_pressure REAL,
                 disk_read REAL,
@@ -477,6 +486,7 @@ final class HistoryStore: ObservableObject {
             CREATE TABLE IF NOT EXISTS samples_minute (
                 ts INTEGER PRIMARY KEY,
                 cpu REAL,
+                gpu REAL,
                 mem REAL,
                 mem_pressure REAL,
                 disk_read REAL,
@@ -485,6 +495,14 @@ final class HistoryStore: ObservableObject {
                 net_down REAL
             );
             """
+        )
+        try ensureColumn(
+            "gpu REAL",
+            in: "samples"
+        )
+        try ensureColumn(
+            "gpu REAL",
+            in: "samples_minute"
         )
         try ensureColumn(
             "mem_pressure REAL",

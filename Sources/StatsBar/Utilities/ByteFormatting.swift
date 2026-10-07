@@ -48,12 +48,21 @@ enum ByteFormatting {
             unitIndex += 1
         }
 
-        return String(
-            format: "%.1f%@",
-            locale: Locale(identifier: "en_US_POSIX"),
-            value,
-            units[unitIndex]
-        )
+        // Four-character, right-aligned number field. The 99.95 threshold keeps
+        // rounding from spilling into a fifth character ("100.0").
+        let number = value < 99.95
+            ? String(
+                format: "%.1f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                value
+            )
+            : String(
+                format: "%.0f",
+                locale: Locale(identifier: "en_US_POSIX"),
+                value
+            )
+        let padding = String(repeating: " ", count: max(4 - number.count, 0))
+        return padding + number + units[unitIndex]
     }
 
     static func percentage(_ value: Double) -> String {
@@ -85,6 +94,22 @@ enum ByteFormatting {
             format: "%.1f%%",
             locale: Locale(identifier: "en_US_POSIX"),
             max(value, 0) * 100
+        )
+    }
+
+    static func temperature(_ celsius: Double?) -> String {
+        guard let celsius, celsius.isFinite else { return "--" }
+        return "\(Int(celsius.rounded()))°"
+    }
+
+    static func frequency(_ megahertz: Double?) -> String {
+        guard let megahertz, megahertz.isFinite, megahertz > 0 else {
+            return "--"
+        }
+        return String(
+            format: "%.2fGHz",
+            locale: Locale(identifier: "en_US_POSIX"),
+            megahertz / 1_000
         )
     }
 }
