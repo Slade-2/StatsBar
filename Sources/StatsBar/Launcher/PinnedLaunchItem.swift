@@ -9,11 +9,18 @@ struct PinnedLaunchItem: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
     var kind: PinnedLaunchKind
+    var customIconName: String?
 
-    init(id: UUID = UUID(), name: String, kind: PinnedLaunchKind) {
+    init(
+        id: UUID = UUID(),
+        name: String,
+        kind: PinnedLaunchKind,
+        customIconName: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.kind = kind
+        self.customIconName = customIconName
     }
 }
 

@@ -11,6 +11,12 @@ struct SettingsView: View {
     @State private var isRecordingHotkey = false
     @State private var hotkeyMonitor: Any?
     @State private var hotkeyError: String?
+    @State private var faviconFailures: Set<UUID> = []
+    @State private var iconRevisions: [UUID: Int] = [:]
+    @State private var customIconErrors: [UUID: String] = [:]
+    @State private var webURLDrafts: [UUID: String] = [:]
+    @State private var webURLInputErrors: Set<UUID> = []
+    @FocusState private var focusedWebItemID: UUID?
 
     var body: some View {
         NavigationSplitView {
@@ -137,10 +143,18 @@ struct SettingsView: View {
                 }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .onChange(of: focusedWebItemID) { previous, _ in
+                    if let previous, let item = currentRadialItem(id: previous) {
+                        commitWebURL(for: item)
+                    }
+                }
             }
         }
         .sheet(isPresented: $isAddingWebItem) {
             webItemSheet
+        }
+        .task {
+            await fetchMissingFavicons()
         }
         .onDisappear {
             stopHotkeyRecording()
@@ -186,31 +200,77 @@ struct SettingsView: View {
     }
 
     private func radialItemRow(_ item: PinnedLaunchItem) -> some View {
-        HStack(spacing: 10) {
-            Image(nsImage: radialItemIcon(item))
-                .resizable()
-                .frame(width: 22, height: 22)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                LauncherIconView(
+                    image: radialItemIcon(item),
+                    size: 26,
+                    cornerRadius: radialIconCornerRadius(for: item)
+                )
+                .id(iconRevisions[item.id, default: 0])
 
-            TextField("名称", text: radialItemNameBinding(item))
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 220)
+                TextField("名称", text: radialItemNameBinding(item))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
 
-            Text(radialItemSubtitle(item))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Spacer()
 
-            Spacer()
-
-            Button {
-                removeRadialItem(item)
-            } label: {
-                Image(systemName: "trash")
+                Button {
+                    removeRadialItem(item)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("删除")
             }
-            .buttonStyle(.borderless)
-            .help("删除")
+
+            HStack(spacing: 8) {
+                if case .web = item.kind {
+                    TextField("网址", text: webURLDraftBinding(for: item))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                        .frame(maxWidth: 280)
+                        .focused($focusedWebItemID, equals: item.id)
+                        .onSubmit {
+                            commitWebURL(for: item)
+                        }
+                } else {
+                    Text(radialItemSubtitle(item))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+
+                if case .web = item.kind {
+                    Button("自定图标…") {
+                        chooseCustomIcon(for: item)
+                    }
+
+                    Button("恢复自动") {
+                        restoreAutomaticIcon(for: item)
+                    }
+                    .disabled(item.customIconName == nil)
+                }
+            }
+
+            if let error = customIconErrors[item.id] {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+            } else if webURLInputErrors.contains(item.id) {
+                Text("请输入有效的网址")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+            } else if item.customIconName == nil, faviconFailures.contains(item.id) {
+                Text("未获取到图标")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
         }
+        .padding(.vertical, 2)
     }
 
     private var webItemSheet: some View {
@@ -250,7 +310,11 @@ struct SettingsView: View {
     }
 
     private var normalizedWebURL: URL? {
-        let trimmed = webItemURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        Self.normalizedWebURL(from: webItemURL)
+    }
+
+    private static func normalizedWebURL(from input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
         guard let url = URL(string: candidate),
@@ -265,10 +329,13 @@ struct SettingsView: View {
 
     private func addWebItem() {
         guard let url = normalizedWebURL else { return }
-        appendRadialItem(
-            PinnedLaunchItem(name: trimmedWebItemName, kind: .web(url: url))
+        let item = PinnedLaunchItem(
+            name: trimmedWebItemName,
+            kind: .web(url: url)
         )
+        appendRadialItem(item)
         isAddingWebItem = false
+        fetchFavicon(for: item)
     }
 
     private func addApplication() {
@@ -295,9 +362,70 @@ struct SettingsView: View {
     }
 
     private func removeRadialItem(_ item: PinnedLaunchItem) {
+        LauncherIconStore.removeCustomIcon(for: item.id)
         store.update { settings in
             settings.radialLauncher.pinnedItems.removeAll { $0.id == item.id }
         }
+        faviconFailures.remove(item.id)
+        iconRevisions.removeValue(forKey: item.id)
+        customIconErrors.removeValue(forKey: item.id)
+        webURLDrafts.removeValue(forKey: item.id)
+        webURLInputErrors.remove(item.id)
+        if focusedWebItemID == item.id {
+            focusedWebItemID = nil
+        }
+    }
+
+    private func webURLDraftBinding(for item: PinnedLaunchItem) -> Binding<String> {
+        Binding(
+            get: {
+                if let draft = webURLDrafts[item.id] {
+                    return draft
+                }
+                if case .web(let url) = item.kind {
+                    return url.absoluteString
+                }
+                return ""
+            },
+            set: { newValue in
+                webURLDrafts[item.id] = newValue
+            }
+        )
+    }
+
+    private func commitWebURL(for item: PinnedLaunchItem) {
+        guard let draft = webURLDrafts[item.id],
+              let currentItem = currentRadialItem(id: item.id),
+              case .web(let currentURL) = currentItem.kind else {
+            webURLDrafts.removeValue(forKey: item.id)
+            webURLInputErrors.remove(item.id)
+            return
+        }
+
+        guard let newURL = Self.normalizedWebURL(from: draft) else {
+            webURLInputErrors.insert(item.id)
+            return
+        }
+
+        webURLDrafts.removeValue(forKey: item.id)
+        webURLInputErrors.remove(item.id)
+        guard newURL != currentURL else { return }
+
+        store.update { settings in
+            guard let index = settings.radialLauncher.pinnedItems
+                .firstIndex(where: { $0.id == item.id }) else { return }
+            settings.radialLauncher.pinnedItems[index].kind = .web(url: newURL)
+        }
+        faviconFailures.remove(item.id)
+        iconRevisions[item.id, default: 0] += 1
+        fetchFavicon(
+            for: PinnedLaunchItem(
+                id: currentItem.id,
+                name: currentItem.name,
+                kind: .web(url: newURL),
+                customIconName: currentItem.customIconName
+            )
+        )
     }
 
     private func radialItemNameBinding(_ item: PinnedLaunchItem) -> Binding<String> {
@@ -334,9 +462,104 @@ struct SettingsView: View {
             return NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
                 ?? NSImage(size: NSSize(width: 22, height: 22))
         case .web:
-            return NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-                ?? NSImage(size: NSSize(width: 22, height: 22))
+            return LauncherIconStore.webIcon(for: item)
+                ?? LauncherIconStore.defaultWebIcon()
         }
+    }
+
+    private func radialIconCornerRadius(for item: PinnedLaunchItem) -> CGFloat {
+        if case .web = item.kind {
+            return LauncherIconView.webCornerRadius(for: 26)
+        }
+        return 0
+    }
+
+    private func fetchMissingFavicons() async {
+        let targets: [(UUID, URL)] = store.settings.radialLauncher.pinnedItems.compactMap { item in
+            guard case .web(let url) = item.kind else { return nil }
+            return (item.id, url)
+        }
+
+        await withTaskGroup(of: (UUID, Bool).self) { group in
+            for (id, url) in targets {
+                group.addTask {
+                    let success = await FaviconService.shared.fetchIfNeeded(for: url)
+                    return (id, success)
+                }
+            }
+
+            for await (id, success) in group {
+                guard !Task.isCancelled,
+                      let item = currentRadialItem(id: id) else {
+                    continue
+                }
+                if success {
+                    faviconFailures.remove(id)
+                    iconRevisions[id, default: 0] += 1
+                } else if item.customIconName == nil {
+                    faviconFailures.insert(id)
+                }
+            }
+        }
+    }
+
+    private func fetchFavicon(for item: PinnedLaunchItem) {
+        guard case .web(let url) = item.kind else { return }
+        Task { @MainActor in
+            let success = await FaviconService.shared.fetchIfNeeded(for: url)
+            guard let current = currentRadialItem(id: item.id) else { return }
+            if success {
+                faviconFailures.remove(item.id)
+                customIconErrors.removeValue(forKey: item.id)
+                iconRevisions[item.id, default: 0] += 1
+            } else if current.customIconName == nil {
+                faviconFailures.insert(item.id)
+            }
+        }
+    }
+
+    private func chooseCustomIcon(for item: PinnedLaunchItem) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "选择"
+        panel.message = "选择自定义图标"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let iconName = try LauncherIconStore.saveCustomIcon(
+                from: url,
+                for: item.id
+            )
+            store.update { settings in
+                guard let index = settings.radialLauncher.pinnedItems
+                    .firstIndex(where: { $0.id == item.id }) else { return }
+                settings.radialLauncher.pinnedItems[index].customIconName = iconName
+            }
+            faviconFailures.remove(item.id)
+            customIconErrors.removeValue(forKey: item.id)
+            iconRevisions[item.id, default: 0] += 1
+        } catch {
+            customIconErrors[item.id] = "无法读取所选图片"
+        }
+    }
+
+    private func restoreAutomaticIcon(for item: PinnedLaunchItem) {
+        LauncherIconStore.removeCustomIcon(for: item.id)
+        store.update { settings in
+            guard let index = settings.radialLauncher.pinnedItems
+                .firstIndex(where: { $0.id == item.id }) else { return }
+            settings.radialLauncher.pinnedItems[index].customIconName = nil
+        }
+        customIconErrors.removeValue(forKey: item.id)
+        iconRevisions[item.id, default: 0] += 1
+        fetchFavicon(for: item)
+    }
+
+    private func currentRadialItem(id: UUID) -> PinnedLaunchItem? {
+        store.settings.radialLauncher.pinnedItems.first { $0.id == id }
     }
 
     private static func makeApplicationItem(from url: URL) -> PinnedLaunchItem? {
@@ -417,6 +640,9 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Button("恢复默认值") {
+                    for item in store.settings.radialLauncher.pinnedItems {
+                        LauncherIconStore.removeCustomIcon(for: item.id)
+                    }
                     store.reset()
                 }
             }

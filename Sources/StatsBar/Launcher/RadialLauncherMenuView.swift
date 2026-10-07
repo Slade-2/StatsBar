@@ -65,9 +65,11 @@ struct RadialLauncherMenuView: View {
             let y = sin(radians) * midRadius
 
             // Large icons relative to the compact ring size
-            Image(nsImage: store.icon(for: item))
-                .resizable()
-                .frame(width: isHovered ? 52 : 44, height: isHovered ? 52 : 44)
+            LauncherIconView(
+                image: store.icon(for: item),
+                size: isHovered ? 52 : 44,
+                cornerRadius: iconCornerRadius(for: item, size: isHovered ? 52 : 44)
+            )
                 .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
                 .offset(x: x, y: y)
                 .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isHovered)
@@ -84,17 +86,26 @@ struct RadialLauncherMenuView: View {
             .overlay {
                 if let item = store.hoveredItem {
                     VStack(spacing: 4) {
-                        Image(nsImage: store.icon(for: item))
-                            .resizable()
-                            .frame(width: 40, height: 40)
+                        LauncherIconView(
+                            image: store.icon(for: item),
+                            size: 40,
+                            cornerRadius: iconCornerRadius(for: item, size: 40)
+                        )
                         Text(item.name)
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
                             .lineLimit(1)
                             .frame(width: innerRadius * 1.6)
                     }
-                }
             }
+        }
+    }
+
+    private func iconCornerRadius(for item: PinnedLaunchItem, size: CGFloat) -> CGFloat {
+        if case .web = item.kind {
+            return LauncherIconView.webCornerRadius(for: size)
+        }
+        return 0
     }
 
     private func updateHover(at point: CGPoint, size: CGSize) {

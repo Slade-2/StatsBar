@@ -21,8 +21,9 @@ final class RadialLauncherStore: ObservableObject {
         pinnedItems = Array(
             settingsStore.settings.radialLauncher.pinnedItems.prefix(Self.maxItemCount)
         )
-        let validIDs = Set(pinnedItems.map(\.id))
-        iconCache = iconCache.filter { validIDs.contains($0.key) }
+        // Favicons and custom icons are cached on disk, so re-resolve them
+        // every time the ring opens to pick up changes made in settings.
+        iconCache.removeAll()
         hoveredItem = nil
     }
 
@@ -94,10 +95,8 @@ final class RadialLauncherStore: ObservableObject {
             return fallbackIcon()
 
         case .web:
-            return NSImage(
-                systemSymbolName: "globe",
-                accessibilityDescription: nil
-            ) ?? fallbackIcon()
+            return LauncherIconStore.webIcon(for: item)
+                ?? LauncherIconStore.defaultWebIcon()
         }
     }
 
