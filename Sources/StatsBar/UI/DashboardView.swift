@@ -2,23 +2,19 @@ import Charts
 import Darwin
 import SwiftUI
 
-/// The settings window's dashboard tab: system information, live metrics and
-/// the history charts. The history cards are only created while this view is
-/// on screen, matching the popovers' on-demand Charts usage.
+/// The settings window's dashboard tab: system information and the live
+/// metric cards with their sparklines. The card views (and therefore the
+/// sparkline Charts) only exist while this view is on screen.
 struct DashboardView: View {
     @ObservedObject var monitor: SystemMonitor
-    @ObservedObject var settingsStore: SettingsStore
 
     @State private var info: SystemHardwareInfo?
     @State private var pressureBand: MemoryPressureBand = .normal
 
-    private static let metricColumns = [
-        GridItem(
-            .adaptive(minimum: 148, maximum: .infinity),
-            spacing: 12,
-            alignment: .top
-        )
-    ]
+    /// Fixed three columns: CPU/GPU/内存 on the first row, 硬盘/网络 on the second.
+    private static let metricColumns: [GridItem] = (0..<3).map { _ in
+        GridItem(.flexible(), spacing: 12, alignment: .top)
+    }
     private static let infoColumns: [GridItem] = (0..<5).map { index in
         GridItem(
             .flexible(),
@@ -26,24 +22,12 @@ struct DashboardView: View {
             alignment: .leading
         )
     }
-    private static let historyMetrics: [HistoryCardMetric] = [
-        .cpu,
-        .gpu,
-        .memory,
-        .disk,
-        .network
-    ]
-    private static let historyColumns = [
-        GridItem(.flexible(), spacing: 12, alignment: .top),
-        GridItem(.flexible(), spacing: 12, alignment: .top)
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             title
             systemInfoCard
             metricSection
-            historySection
         }
         .onAppear {
             if info == nil {
@@ -60,7 +44,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("仪表盘")
                 .font(.system(size: 22, weight: .semibold))
-            Text("一屏查看硬件状态与历史曲线")
+            Text("一屏查看硬件状态与实时指标")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }
@@ -131,44 +115,43 @@ struct DashboardView: View {
             title: "CPU",
             symbolName: "cpu",
             accent: DashboardTheme.cpu,
-            primaryValue: primary.value,
-            primaryUnit: primary.unit,
-            details: [
-                .init(
-                    label: "温度",
-                    value: ByteFormatting.temperature(
-                        monitor.metrics.sensors?.temperatureCelsius
-                    )
-                ),
-                .init(
-                    label: "P 集群频率",
-                    value: ByteFormatting.frequency(
-                        monitor.metrics.cpuPClusterFrequencyMHz
-                    )
-                ),
-                .init(
-                    label: "User",
-                    value: cpu.map { ByteFormatting.percentage($0.user) } ?? "--"
-                ),
-                .init(
-                    label: "System",
-                    value: cpu.map { ByteFormatting.percentage($0.system) } ?? "--"
-                )
-            ],
-            sparkline: DashboardSparklineConfiguration(
-                historyStore: monitor.historyStore,
-                metrics: monitor.metrics,
-                descriptor: HistorySeriesDescriptor(
+            sparkline: sparklineConfiguration(
+                for: HistorySeriesDescriptor(
                     metric: .cpu,
                     title: "CPU",
                     color: DashboardTheme.cpu,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: cpu.map { $0.total * 100 }
-                ),
-                timeRange: settingsStore.settings.historyTimeRange
+                )
             )
-        )
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                DashboardValueText(value: primary.value, unit: primary.unit)
+                VStack(alignment: .leading, spacing: 8) {
+                    DashboardDetailRow(
+                        label: "温度",
+                        value: ByteFormatting.temperature(
+                            monitor.metrics.sensors?.temperatureCelsius
+                        )
+                    )
+                    DashboardDetailRow(
+                        label: "P 集群频率",
+                        value: ByteFormatting.frequency(
+                            monitor.metrics.cpuPClusterFrequencyMHz
+                        )
+                    )
+                    DashboardDetailRow(
+                        label: "User",
+                        value: cpu.map { ByteFormatting.percentage($0.user) } ?? "--"
+                    )
+                    DashboardDetailRow(
+                        label: "System",
+                        value: cpu.map { ByteFormatting.percentage($0.system) } ?? "--"
+                    )
+                }
+            }
+        }
     }
 
     private var gpuCard: some View {
@@ -181,32 +164,31 @@ struct DashboardView: View {
             title: "GPU",
             symbolName: "cpu.fill",
             accent: DashboardTheme.gpu,
-            primaryValue: primary.value,
-            primaryUnit: primary.unit,
-            details: [
-                .init(
-                    label: "温度",
-                    value: ByteFormatting.temperature(gpu?.temperatureCelsius)
-                ),
-                .init(
-                    label: "频率",
-                    value: ByteFormatting.frequency(gpu?.frequencyMHz)
-                )
-            ],
-            sparkline: DashboardSparklineConfiguration(
-                historyStore: monitor.historyStore,
-                metrics: monitor.metrics,
-                descriptor: HistorySeriesDescriptor(
+            sparkline: sparklineConfiguration(
+                for: HistorySeriesDescriptor(
                     metric: .gpu,
                     title: "GPU",
                     color: DashboardTheme.gpu,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: gpu?.usage.map { $0 * 100 }
-                ),
-                timeRange: settingsStore.settings.historyTimeRange
+                )
             )
-        )
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                DashboardValueText(value: primary.value, unit: primary.unit)
+                VStack(alignment: .leading, spacing: 8) {
+                    DashboardDetailRow(
+                        label: "温度",
+                        value: ByteFormatting.temperature(gpu?.temperatureCelsius)
+                    )
+                    DashboardDetailRow(
+                        label: "频率",
+                        value: ByteFormatting.frequency(gpu?.frequencyMHz)
+                    )
+                }
+            }
+        }
     }
 
     private var memoryCard: some View {
@@ -219,37 +201,39 @@ struct DashboardView: View {
             title: "内存",
             symbolName: "memorychip",
             accent: DashboardTheme.memory,
-            primaryValue: primary.value,
-            primaryUnit: primary.unit,
-            primaryColor: memory == nil ? .primary : pressureBand.color,
-            details: [
-                .init(
-                    label: "可用",
-                    value: memory.map {
-                        ByteFormatting.gigabytes($0.availableBytes)
-                    } ?? "--"
-                ),
-                .init(
-                    label: "已用",
-                    value: memory.map {
-                        ByteFormatting.gigabytes($0.usedBytes)
-                    } ?? "--"
-                )
-            ],
-            sparkline: DashboardSparklineConfiguration(
-                historyStore: monitor.historyStore,
-                metrics: monitor.metrics,
-                descriptor: HistorySeriesDescriptor(
+            sparkline: sparklineConfiguration(
+                for: HistorySeriesDescriptor(
                     metric: .memoryPressure,
                     title: "内存压力",
                     color: DashboardTheme.memory,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: memory.map { $0.pressure * 100 }
-                ),
-                timeRange: settingsStore.settings.historyTimeRange
+                )
             )
-        )
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                DashboardValueText(
+                    value: primary.value,
+                    unit: primary.unit,
+                    color: memory == nil ? .primary : pressureBand.color
+                )
+                VStack(alignment: .leading, spacing: 8) {
+                    DashboardDetailRow(
+                        label: "可用",
+                        value: memory.map {
+                            ByteFormatting.gigabytes($0.availableBytes)
+                        } ?? "--"
+                    )
+                    DashboardDetailRow(
+                        label: "已用",
+                        value: memory.map {
+                            ByteFormatting.gigabytes($0.usedBytes)
+                        } ?? "--"
+                    )
+                }
+            }
+        }
     }
 
     private var diskCard: some View {
@@ -262,101 +246,104 @@ struct DashboardView: View {
             title: "硬盘",
             symbolName: "internaldrive",
             accent: DashboardTheme.disk,
-            primaryValue: primary.value,
-            primaryUnit: primary.unit,
-            details: [
-                .init(
-                    label: "可用容量",
-                    value: disk.map {
-                        ByteFormatting.bytes($0.availableBytes)
-                    } ?? "--"
-                ),
-                .init(
-                    label: "读速率",
-                    value: disk.map {
-                        ByteFormatting.rate($0.readBytesPerSecond)
-                    } ?? "--"
-                ),
-                .init(
-                    label: "写速率",
-                    value: disk.map {
-                        ByteFormatting.rate($0.writtenBytesPerSecond)
-                    } ?? "--"
-                )
-            ],
-            sparkline: DashboardSparklineConfiguration(
-                historyStore: monitor.historyStore,
-                metrics: monitor.metrics,
-                descriptor: HistorySeriesDescriptor(
+            sparkline: sparklineConfiguration(
+                for: HistorySeriesDescriptor(
                     metric: .diskRead,
                     title: "读",
                     color: DashboardTheme.disk,
                     formatter: .rate,
                     showsDot: false,
                     currentValue: disk?.readBytesPerSecond
-                ),
-                timeRange: settingsStore.settings.historyTimeRange
-            )
-        )
-    }
-
-    private var networkCard: some View {
-        let network = monitor.metrics.network
-        let primary = primaryParts(
-            network.map { ByteFormatting.rate($0.downloadBytesPerSecond) }
-        )
-
-        return DashboardMetricCard(
-            title: "网络",
-            symbolName: "network",
-            accent: DashboardTheme.network,
-            primaryValue: primary.value,
-            primaryUnit: primary.unit,
-            leadingSymbol: "↓",
-            details: [
-                .init(
-                    label: "上传 ↑",
-                    value: network.map {
-                        ByteFormatting.rate($0.uploadBytesPerSecond)
-                    } ?? "--"
                 )
-            ],
-            sparkline: DashboardSparklineConfiguration(
-                historyStore: monitor.historyStore,
-                metrics: monitor.metrics,
-                descriptor: HistorySeriesDescriptor(
-                    metric: .networkDown,
-                    title: "下载",
-                    color: DashboardTheme.network,
-                    formatter: .rate,
-                    showsDot: false,
-                    currentValue: network?.downloadBytesPerSecond
-                ),
-                timeRange: settingsStore.settings.historyTimeRange
             )
-        )
-    }
-
-    private var historySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("历史曲线")
-            LazyVGrid(columns: Self.historyColumns, alignment: .leading, spacing: 12) {
-                ForEach(Self.historyMetrics, id: \.title) { metric in
-                    HistoryOverviewCard(
-                        historyStore: monitor.historyStore,
-                        metrics: monitor.metrics,
-                        metric: metric,
-                        timeRange: settingsStore.settings.historyTimeRange
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                DashboardValueText(value: primary.value, unit: primary.unit)
+                VStack(alignment: .leading, spacing: 8) {
+                    DashboardDetailRow(
+                        label: "可用容量",
+                        value: disk.map {
+                            ByteFormatting.bytes($0.availableBytes)
+                        } ?? "--"
+                    )
+                    DashboardDetailRow(
+                        label: "读速率",
+                        value: disk.map {
+                            ByteFormatting.rate($0.readBytesPerSecond)
+                        } ?? "--"
+                    )
+                    DashboardDetailRow(
+                        label: "写速率",
+                        value: disk.map {
+                            ByteFormatting.rate($0.writtenBytesPerSecond)
+                        } ?? "--"
                     )
                 }
             }
         }
     }
 
+    private var networkCard: some View {
+        let network = monitor.metrics.network
+        let download = primaryParts(
+            network.map { ByteFormatting.rate($0.downloadBytesPerSecond) }
+        )
+        let upload = primaryParts(
+            network.map { ByteFormatting.rate($0.uploadBytesPerSecond) }
+        )
+
+        return DashboardMetricCard(
+            title: "网络",
+            symbolName: "network",
+            accent: DashboardTheme.network,
+            sparkline: sparklineConfiguration(
+                for: HistorySeriesDescriptor(
+                    metric: .networkDown,
+                    title: "下载",
+                    color: DashboardTheme.network,
+                    formatter: .rate,
+                    showsDot: false,
+                    currentValue: network?.downloadBytesPerSecond
+                )
+            )
+        ) {
+            HStack(alignment: .top, spacing: 16) {
+                networkRateColumn(title: "下载 ↓", value: download)
+                networkRateColumn(title: "上传 ↑", value: upload)
+            }
+        }
+    }
+
+    /// Download and upload share the headline styling so neither reads as a
+    /// secondary row.
+    private func networkRateColumn(
+        title: String,
+        value: (value: String, unit: String)
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            DashboardValueText(value: value.value, unit: value.unit)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.secondary)
+    }
+
+    private func sparklineConfiguration(
+        for descriptor: HistorySeriesDescriptor
+    ) -> DashboardSparklineConfiguration {
+        DashboardSparklineConfiguration(
+            historyStore: monitor.historyStore,
+            metrics: monitor.metrics,
+            descriptor: descriptor
+        )
     }
 
     /// Splits a formatted headline ("23%", "1.24 MB/s") so the unit can be
@@ -398,159 +385,310 @@ private struct DashboardSparklineConfiguration {
     let historyStore: HistoryStore
     let metrics: SystemMetrics
     let descriptor: HistorySeriesDescriptor
-    let timeRange: HistoryTimeRange
 }
 
-private struct DashboardMetricCard: View {
-    struct Detail: Identifiable {
-        let label: String
-        let value: String
-
-        var id: String { label }
-    }
-
+private struct DashboardMetricCard<Content: View>: View {
     let title: String
     let symbolName: String
     let accent: Color
-    let primaryValue: String
-    var primaryUnit: String = ""
-    var primaryColor: Color = .primary
-    var leadingSymbol: String?
-    let details: [Detail]
     let sparkline: DashboardSparklineConfiguration
+    private let content: Content
+
+    init(
+        title: String,
+        symbolName: String,
+        accent: Color,
+        sparkline: DashboardSparklineConfiguration,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.symbolName = symbolName
+        self.accent = accent
+        self.sparkline = sparkline
+        self.content = content()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            primaryRow
-            detailRows
-            Spacer(minLength: 8)
+            content
+            Spacer(minLength: 10)
             DashboardSparklineView(configuration: sparkline)
-                .frame(height: 32)
+                .frame(height: 90)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 204, alignment: .topLeading)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 296, alignment: .topLeading)
         .dashboardCardBackground(accent: accent)
     }
 
     private var header: some View {
         HStack(spacing: 6) {
             Image(systemName: symbolName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(accent)
-                .frame(width: 15, alignment: .leading)
+                .frame(width: 16, alignment: .leading)
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 0)
         }
         .lineLimit(1)
     }
+}
 
-    private var primaryRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            if let leadingSymbol {
-                Text(leadingSymbol)
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Text(primaryValue)
-                .font(.system(size: 32, weight: .bold).monospacedDigit())
-                .foregroundStyle(primaryColor)
-            if !primaryUnit.isEmpty {
-                Text(primaryUnit)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
+/// The card headline: 40pt bold number with a small unit. Number and unit
+/// share one Text so a narrow card scales the whole headline instead of
+/// truncating the digits.
+private struct DashboardValueText: View {
+    let value: String
+    var unit: String = ""
+    var color: Color = .primary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            headline
             Spacer(minLength: 0)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.45)
     }
 
-    private var detailRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(details) { detail in
-                HStack(spacing: 6) {
-                    Text(detail.label)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(detail.value)
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
-            }
+    private var headline: Text {
+        var text = Text(value)
+            .font(.system(size: 40, weight: .bold).monospacedDigit())
+            .foregroundStyle(color)
+
+        if !unit.isEmpty {
+            text = text
+                + Text(" " + unit)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.secondary)
+        }
+
+        return text
+    }
+}
+
+private struct DashboardDetailRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
     }
 }
 
-/// Mini area chart for a metric card. Reuses the shared history series loader
-/// so the sparkline follows the global time range and the 1 second sampling
-/// beat of the history cards; it draws a line plus gradient fill only.
+/// Mini area chart for a metric card. Always shows the last ten minutes of the
+/// metric (the popover charts keep following the global time range) and reuses
+/// the shared history series loader, including the 1 second sampling beat.
+/// Hovering shows a vertical rule plus a floating tooltip, mirroring the
+/// popover history cards.
 private struct DashboardSparklineView: View {
     let configuration: DashboardSparklineConfiguration
 
     @State private var series: [HistoryChartSeries] = []
+    @State private var hoveredPoint: DashboardSparklineHover?
 
-    private static let maximumPoints = 160
+    private static let timeRange = HistoryTimeRange.tenMinutes
+    private static let maximumPoints = 240
+    private static let tooltipWidth: CGFloat = 104
 
     var body: some View {
-        Chart {
-            ForEach(renderedSeries) { item in
-                ForEach(item.points) { point in
-                    AreaMark(
-                        x: .value("时间", point.timestamp),
-                        y: .value("数值", point.value),
-                        series: .value(
-                            "区间",
-                            "\(item.metric.rawValue)-\(point.segment)"
-                        )
-                    )
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                item.color.opacity(0.28),
-                                item.color.opacity(0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .interpolationMethod(.catmullRom)
-                }
+        chart
+            .onAppear {
+                loadSeries()
             }
+            .onReceive(configuration.historyStore.$revision.dropFirst()) { _ in
+                appendLiveSample()
+            }
+    }
 
-            ForEach(renderedSeries) { item in
-                ForEach(item.points) { point in
-                    LineMark(
-                        x: .value("时间", point.timestamp),
-                        y: .value("数值", point.value),
-                        series: .value(
-                            "区间",
-                            "\(item.metric.rawValue)-\(point.segment)"
-                        )
-                    )
-                    .foregroundStyle(item.color)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .interpolationMethod(.catmullRom)
-                }
-            }
+    private var chart: some View {
+        Chart {
+            hoverMarks
+            areaMarks
+            lineMarks
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: 0...yUpperBound)
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
-        .onAppear {
-            loadSeries()
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                hoverOverlay(proxy: proxy, geometry: geometry)
+            }
         }
-        .onReceive(configuration.historyStore.$revision.dropFirst()) { _ in
-            appendLiveSample()
+    }
+
+    @ChartContentBuilder
+    private var hoverMarks: some ChartContent {
+        if let hoveredPoint {
+            RuleMark(x: .value("时间", hoveredPoint.timestamp))
+                .foregroundStyle(Color.secondary.opacity(0.45))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+            PointMark(
+                x: .value("时间", hoveredPoint.timestamp),
+                y: .value("数值", hoveredPoint.value)
+            )
+            .foregroundStyle(configuration.descriptor.color)
+            .symbolSize(30)
         }
-        .onChange(of: configuration.timeRange) { _, _ in
-            loadSeries()
+    }
+
+    @ChartContentBuilder
+    private var areaMarks: some ChartContent {
+        ForEach(renderedSeries) { item in
+            ForEach(item.points) { point in
+                AreaMark(
+                    x: .value("时间", point.timestamp),
+                    y: .value("数值", point.value),
+                    series: .value("区间", seriesID(of: point, in: item))
+                )
+                .foregroundStyle(areaGradient(for: item))
+                .interpolationMethod(.catmullRom)
+            }
         }
+    }
+
+    @ChartContentBuilder
+    private var lineMarks: some ChartContent {
+        ForEach(renderedSeries) { item in
+            ForEach(item.points) { point in
+                LineMark(
+                    x: .value("时间", point.timestamp),
+                    y: .value("数值", point.value),
+                    series: .value("区间", seriesID(of: point, in: item))
+                )
+                .foregroundStyle(item.color)
+                .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .interpolationMethod(.catmullRom)
+            }
+        }
+    }
+
+    private func seriesID(
+        of point: HistoryChartPoint,
+        in item: HistoryChartSeries
+    ) -> String {
+        "\(item.metric.rawValue)-\(point.segment)"
+    }
+
+    private func areaGradient(for item: HistoryChartSeries) -> LinearGradient {
+        LinearGradient(
+            colors: [
+                item.color.opacity(0.28),
+                item.color.opacity(0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    @ViewBuilder
+    private func hoverOverlay(
+        proxy: ChartProxy,
+        geometry: GeometryProxy
+    ) -> some View {
+        if let plotFrameAnchor = proxy.plotFrame {
+            let plotFrame = geometry[plotFrameAnchor]
+
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            guard plotFrame.contains(location),
+                                  let date = proxy.value(
+                                      atX: location.x - plotFrame.minX,
+                                      as: Date.self
+                                  ) else {
+                                hoveredPoint = nil
+                                return
+                            }
+                            hoveredPoint = nearestPoint(to: date)
+                        case .ended:
+                            hoveredPoint = nil
+                        }
+                    }
+
+                if let hoveredPoint {
+                    tooltip(hoveredPoint)
+                        .frame(width: Self.tooltipWidth, alignment: .leading)
+                        .allowsHitTesting(false)
+                        .offset(
+                            x: tooltipOffsetX(
+                                for: hoveredPoint,
+                                proxy: proxy,
+                                plotFrame: plotFrame
+                            ),
+                            y: 4
+                        )
+                }
+            }
+        }
+    }
+
+    private func tooltip(_ point: DashboardSparklineHover) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Self.timeFormatter.string(from: point.timestamp))
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text(configuration.descriptor.formatter.string(from: point.value))
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+        }
+        .padding(6)
+        .background(
+            .regularMaterial,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+        }
+        .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+    }
+
+    private func nearestPoint(to targetDate: Date) -> DashboardSparklineHover? {
+        guard let points = renderedSeries.first?.points,
+              let point = points.min(by: {
+                  abs($0.timestamp.timeIntervalSince(targetDate))
+                      < abs($1.timestamp.timeIntervalSince(targetDate))
+              }) else {
+            return nil
+        }
+
+        return DashboardSparklineHover(
+            timestamp: point.timestamp,
+            value: point.value
+        )
+    }
+
+    /// Keeps the tooltip inside the plot area, which is inside the card.
+    private func tooltipOffsetX(
+        for point: DashboardSparklineHover,
+        proxy: ChartProxy,
+        plotFrame: CGRect
+    ) -> CGFloat {
+        let pointX = plotFrame.minX
+            + (proxy.position(forX: point.timestamp) ?? plotFrame.width / 2)
+        let minimumX = plotFrame.minX
+        let maximumX = max(plotFrame.maxX - Self.tooltipWidth, minimumX)
+        return min(
+            max(pointX - Self.tooltipWidth / 2, minimumX),
+            maximumX
+        )
     }
 
     private var renderedSeries: [HistoryChartSeries] {
@@ -570,7 +708,7 @@ private struct DashboardSparklineView: View {
     }
 
     private var xDomain: ClosedRange<Date> {
-        configuration.timeRange.startDate(from: configuration.metrics.sampledAt)
+        Self.timeRange.startDate(from: configuration.metrics.sampledAt)
             ... configuration.metrics.sampledAt
     }
 
@@ -590,10 +728,11 @@ private struct DashboardSparklineView: View {
     }
 
     private func loadSeries() {
+        hoveredPoint = nil
         series = HistorySeriesLoader.load(
             descriptors: [configuration.descriptor],
             historyStore: configuration.historyStore,
-            timeRange: configuration.timeRange
+            timeRange: Self.timeRange
         )
         appendLiveSample()
     }
@@ -603,9 +742,21 @@ private struct DashboardSparklineView: View {
             to: series,
             descriptors: [configuration.descriptor],
             metrics: configuration.metrics,
-            timeRange: configuration.timeRange
+            timeRange: Self.timeRange
         )
     }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+}
+
+private struct DashboardSparklineHover {
+    let timestamp: Date
+    let value: Double
 }
 
 private struct SystemHardwareInfo {

@@ -35,7 +35,7 @@ struct SettingsView: View {
     private var content: some View {
         switch selection ?? .dashboard {
         case .dashboard:
-            DashboardView(monitor: monitor, settingsStore: store)
+            DashboardView(monitor: monitor)
         case .general:
             generalSettings
         case .radial:
