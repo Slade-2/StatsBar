@@ -89,3 +89,152 @@
 
 - 私人仓库 `Slade-2/StatsBar`，HTTPS，GitHub noreply 邮箱。
 - 功能分支 `codex/<name>`，本地测试 → PR → 合并；功能做完才合入 main。
+
+## 9. 设置界面升级：仪表盘首页 + 径向菜单圆环预览编辑器（2026-10-08，codex/dashboard）
+
+### 改了什么
+
+- 设置侧边栏新增第一个分区"仪表盘"并默认选中；窗口改为可调大小，默认 920×640，最小 760×520，关闭时释放内容视图、重开恢复上次窗口尺寸；窗口本身延迟到第一次打开设置时才创建（避免启动时构建仪表盘 Charts）。
+- 仪表盘页（`DashboardView`）自上而下：系统信息卡（设备型号/芯片/内存总量/macOS 版本/运行时长，运行时长每分钟刷新一次）、2–3 列自适应实时指标网格（CPU/GPU/内存/硬盘/网络，缺失项 `--`，内存压力色沿用 3pt 迟滞）、五张 `HistoryOverviewCard` 曲线卡 2 列排布。
+- 径向菜单设置页改为 `RadialRingEditorView`：380×380 圆环预览复用 `RadialLauncherMath`（index 0 在 12 点、顺时针，扇形角度按 `条目数 + "+" 槽位` 的总槽数分配）、hover 高亮 + 圆心预览、点击选中、按住拖动插入式实时重排（松手经 `SettingsStore.update` 持久化）、末尾虚线 "+" 扇形点击弹出添加菜单（popover：添加应用 / 添加网页）、右上角 `n/12` 计数；0 条目时画单独的一圈虚线圆环并在圆心提示"点击 + 添加应用/网页"；下方编辑区保留改名/路径/网址编辑/自定图标/恢复自动/删除，删除后选中态清空。
+- 曲线卡只在仪表盘分区可见时创建，切走或关窗即释放；未开启进程采样。
+
+### 怎么实现的
+
+- `MemoryPressureBand` 从 `HistoryOverviewCard` 私有实现提取为共享类型，仪表盘与曲线卡使用同一压力口径与颜色迟滞。
+- 圆环拖动用 `RadialLauncherMath.activeIndex` 由指针位置换算目标 index，`remove + insert` 插入式重排并用 spring 动画让位；只有 1 个条目时不进入拖动态。
+- favicon/自定义图标/图标 revision 状态全部封装在 `RadialRingEditorView`，网页添加 sheet 仍由 `SettingsView` 持有；新增条目（id 集合变化）时重新触发 favicon 抓取，网址输入框失焦即提交。仪表盘由 `SettingsView` 的 `switch` 分支门控，只有选中"仪表盘"分区时才构建。
+- `PieSliceShape` 增加 `animatableData`，使拖动调序时扇形角度可随 `withAnimation` 平滑让位。
+
+### 遇到的问题
+
+- 首次实现圆环时扇形按"条目数"分配角度、`+` 也占一份，导致 4 条目时图标与 "+" 扇形重叠；改为按总槽位数统一计算所有扇形角度后与真实启动器一致。
+- 工作区存在并行会话对 `SettingsView.swift` / `SettingsWindowController.swift` 的编辑，接线前先确认最新落盘状态再改，避免互相覆盖。
+- 在已存在的 NSWindow 上赋值 `contentViewController` 会把窗口撑到 SwiftUI 视图的拟合高度且 `setContentSize` 会被约束顶回；改为首次 `present()` 里用 `NSWindow(contentViewController:)` + `setContentSize` 创建窗口，恢复尺寸则放到 `showWindow` 之后再 `setFrame`。
+
+### 验证
+
+- `swift build`、`swift build -c release` 通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 离屏渲染核对：仪表盘 920×640 与 546/706/1100 三种宽度布局正常无裁切；径向页 0/4/12 条目渲染确认 index 0 在顶部、顺时针、虚线 "+" 扇形与 `n/12` 计数正常，选中态、app 路径编辑区与 web 网址编辑区（自定图标/恢复自动）正常。
+- 圆环数学探针：slice 0 中点 -90°、五个方向探头 index 与圆心空洞判定全部 PASS。
+- 窗口生命周期探针：`present()` 前不创建窗口、默认内容 920×640、关闭释放内容视图、重开重建并恢复尺寸全部 PASS；设置窗口内容不引用 `setProcessSamplingEnabled` / `setNetworkProcessSamplingEnabled`（进程/nettop 采样仍只由 Popover 卡片可见性控制）。
+- 残留风险：拖动调序、hover 高亮、1 秒刷新与内存释放为运行时行为，离屏渲染无法点验，需实机确认。
+
+### 10. 仪表盘视觉升级：AlDente 规格卡风格（2026-10-08，codex/dashboard）
+
+### 改了什么
+
+- 五张指标卡改为自适应紧凑网格：默认窗口下一排 5 列（卡片最小宽 148pt、间距 12pt），窗口变窄自动折行（3+2 等），仍为 LazyVGrid 同一套布局约束（仪表盘设置窗口默认内容尺寸从 920×640 调整为 1160×760，最小尺寸仍 760×520）。
+- 卡片统一排版：顶部 icon + 名称（icon 用该指标主题色）；中部 32pt bold 大数值 + 小字单位（网络大数值为下载，前面带 `↓`）；下方副指标两列行排布（label 左 secondary 11pt / value 右 semibold 11pt monospacedDigit）。副指标补齐：CPU 温度 / P 集群频率 / User / System，GPU 温度 / 频率，内存 可用 GB / 已用 GB，硬盘 可用容量 / 读速率 / 写速率（读写各一行），网络 上传 ↑ 一行。
+- 每卡底部 32pt 高 sparkline：仅线 + 渐变填充、无坐标轴与 tooltip；数据走 `HistoryStore` 该指标序列，跟随全局时间范围，1 秒采样节拍实时追加。
+- 主题色：CPU #0A84FF / GPU #BF5AF2 / 内存 #30D158 / 硬盘 #FF9F0A / 网络 #64D2FF，用于 icon、sparkline；内存大数值仍用压力色（绿/橙/红，沿用 3pt 迟滞）。
+- 卡片质感：圆角 16pt、`white 0.07` 填充 + 0.5pt `white 0.09` 描边、顶部一道主题色 `0.10 → 透明`（64pt 高）渐变；系统信息卡五字段改为 5 等宽列（label 上 / value 下），去除原 adaptive 网格产生的空隙与换行。
+- 历史曲线区与 Popover 卡片逻辑不动；未新增 AppSettings 字段，未开进程/nettop 采样。
+
+### 怎么实现的
+
+- 新建 `UI/HistoryChartData.swift`，把原先 `HistoryOverviewCard` 私有的取数/降采样管线提为共享：`HistoryValueFormatter`、`HistorySeriesDescriptor`、`HistoryChartSeries`、`HistoryChartPoint` 与 `HistorySeriesLoader`（`load` / `appendLiveSample` / `assignSegments` / `downsample` / `niceUpperBound` / `gapThreshold`）。`HistoryOverviewCard` 的 `loadHistory`、`appendLiveSample`、降采样与 y 轴上界改为委托调用，逻辑逐行照搬（行为不变）。
+- `DashboardView` 的 `DashboardMetricCard` + `DashboardSparklineView`：sparkline 复用同一 loader 与同一套 `@State series + onReceive(historyStore.$revision)` 节拍（与曲线卡一致），单序列降采样到 160 点；百分比类 Y 轴固定 0–100，速率类用 `niceUpperBound(max*1.2, 1024)`。
+- 卡片高度统一为 minHeight 204（容纳 CPU 四行副指标），sparkline 用 `Spacer` 顶到底部，避免一排内底边参差。
+- 硬盘 sparkline 取 `diskRead`（库里没有 disk-usage 序列，只有 read/write；读速率与大数值同卡展示）、网络 sparkline 取 `networkDown`（下载，与卡面主指标一致）；内存 sparkline 用主题绿，压力色只作用于大数值（按需求原文）。
+
+### 遇到的问题
+
+- `DashboardSparklineView` 首次编译报 "cannot infer contextual base"，原因是 DashboardView 缺 `import Charts`。
+- 系统信息卡改 5 等宽列后，最小窗口宽度下 "macOS 27.0.1" 被中段截断成 "mac…27.0.1"；给 value 加 `minimumScaleFactor(0.8)` 后按 13pt 轻微缩放即可完整显示。
+- 离屏抓帧工具 `ImageRenderer` 渲染不了 `NavigationSplitView`（返回系统"不支持"占位图），改临时用真实 NSWindow + `cacheDisplay` 抓帧核对默认窗口布局（侧栏 163pt，5 卡一排、历史区两列）。
+- SwiftPM 按内容哈希增量编译，`touch` 源文件不会触发重编；要拿到"全量 0 warning"结论需要用 `swift package clean` 后再构建（本次已 clean 后重建两档配置）。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 临时离屏渲染（harness 已删除，最终源码不含调试钩子）内容宽 946 / 700 / 544 三档：946 → 5 卡一排、信息填满、sparkline 颜色与数据正常；700 / 544 → 3+2 折行，无错位、无截断；系统信息卡 5 等宽列在 544 下完整显示。
+- 真实窗口抓帧（1160×760）：侧栏约 163pt，五张卡恰好一排，历史曲线区仍两列。
+- 运行检查：新构建直跑 45s，`%CPU` ≈ 2.0–2.3（直跑口径）、无子进程、`pgrep -x nettop` 为 0；未开启任何进程/网络进程采样。
+- 残留风险：sparkline 的 1 秒实时追加与 hover/history 卡观感属运行时行为，离屏渲染无法点验；设置窗口可见时比上一版多 5 个 32pt 高的小 Chart，常驻（窗口关闭）路径不新增定时器或采样，dashboard 打开时的开销未与上一版逐帧对比。
+
+### 11. 仪表盘按用户反馈调整：去掉历史区 + 3+2 大卡 + sparkline hover（2026-10-09，codex/dashboard）
+
+### 改了什么
+
+- 仪表盘移除底部"历史曲线"五张大卡区（Popover 内的历史曲线卡不动）；`DashboardView` 不再需要 `SettingsStore`，`SettingsView` 里的调用同步改为 `DashboardView(monitor:)`。
+- 指标卡由"一排 5 列紧凑卡"改为固定 3 列大卡：CPU/GPU/内存 一排、硬盘/网络 一排；大数值 32pt → 40pt（单位 15pt）、副指标 11pt → 12pt 且行距 4 → 8、sparkline 32pt → 90pt、卡片内边距 12 → 14、卡片最小高度 204 → 296。
+- sparkline 固定显示最近 10 分钟，不再跟随全局时间范围设置；新增 hover：竖直虚线 + 点标记 + 浮动提示（该点时间 + 数值），复用弹窗曲线同款 `chartOverlay` + `onContinuousHover` 模式，提示位置按绘图区夹取，移开鼠标即消失（实时追加不受影响）。
+- 网络卡改为"下载 ↓ / 上传 ↑"两列同级并列（同字号 40pt、同等突出），删除原"大数值 + 小副行"结构。
+
+### 怎么实现的
+
+- sparkline 仍复用 `HistorySeriesLoader`（取数 + 断段 + LTTB 降采样到 240 点 + nice 上界），时间范围固定 `.tenMinutes`，1 秒节拍仍由 `historyStore.$revision` 驱动，仅仪表盘可见时存在。
+- 数值与单位合并为单个 `Text`（`Text + Text`，40pt/15pt 混排），窄卡片整体等比缩放而不是把数字截断成 "…"；网络卡两列各占一半宽度。
+- 卡片主体抽成泛型 `DashboardMetricCard<Content>`（`@ViewBuilder` 内容），网络卡在内容里放双速率块，其余卡放"大数值 + 副指标行"。
+
+### 遇到的问题
+
+- `swift package clean` 后全量构建报 `unable to type-check this expression in reasonable time`（Chart 内容表达式过大），增量构建不报 → 把 Rule/Area/Line 三组 mark 拆成独立 `@ChartContentBuilder` 属性，并抽出 `seriesID(of:in:)`、`areaGradient(for:)` 辅助函数后通过。教训：类型检查结论必须以 clean build 为准。
+- 临时 hover 探针把 `HistoryChartPoint` 赋给 `DashboardSparklineHover` 时编译器只给 "failed to produce diagnostic for expression"（不给有效信息），修正类型后通过。
+- 窄窗口下网络卡两列速率被截断为 "·· B/s"（SwiftUI 对并列 Text 优先截断而非缩放），合并为单个 Text 后恢复正常。
+- 之前"宽窗自动折行"的自适应网格与新的 3+2 需求冲突（宽窗会变成 4 列），故改为固定 3 列：宽窗保持 3+2，窄窗卡片等比压缩而不再折行。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 临时离屏渲染（harness 已删除）：内容宽 990/946 → 无历史曲线区、3+2 大卡、网络双速率同级可见；597（≈最小窗口）与 544 不再出现截断；1250 宽窗仍保持 3 列。
+- hover 探针（临时 `STATSBAR_DEBUG_HOVER`，已删除）：渲染确认竖直虚线 + 点 + 时间/数值提示，提示在左/中/右三个位置都被夹在绘图区内（探针输出 inside=true）。
+- 运行检查：新构建直跑 40s，`%CPU` ≈ 1.8、无子进程、`pgrep -x nettop` 为 0；未开启进程/网络进程采样。
+- 残留风险：hover 的真机手感（跟随、消失时机）需用户点验；sparkline 固定 10 分钟，切换全局时间范围时仪表盘不变化（按需求）；仪表盘比上一版多 4 个更大的 Chart 同时可见，窗口打开时的开销未逐帧对比。
+
+### 12. 仪表盘指标卡改固定尺寸 + 自动换行（2026-10-09，codex/dashboard）
+
+### 改了什么
+
+- 五张指标卡改为固定尺寸 290×300pt（"约 300"）、间距 16pt：列数由可用宽度决定，放不下自动换行，行内左对齐、行尾留白；卡片本身不再随窗口拉伸或压缩。
+- 卡宽取 290 而不是 300 的原因：内容宽 920 时要放下 3 列（3×290 + 2×16 = 902 ≤ 920），若取 300 在该宽度只能排 2 列，与验收预期（~700→2 列、~920→3 列、~1400→4–5 列）不符。
+- 卡片内部布局、主题色、sparkline（固定 10 分钟 + hover 查看）、网络下载/上传同级、系统信息条实现均保持上一版不变。
+- 实测列数：内容宽 700 → 2 列、920 → 3 列、1400 → 4 列；单卡尺寸在三种宽度下恒定。
+
+### 怎么实现的
+
+- 新增 fileprivate `DashboardLayout`（`cardWidth = 290`、`cardHeight = 300`、`spacing = 16`），指标网格列（`GridItem(.adaptive(minimum: 290, maximum: 290), spacing: 16)`）与卡片 `.frame(minWidth: 290, maxWidth: 290, minHeight: 300, alignment: .topLeading)` 共用同一组常量。
+- 卡片去掉 `maxWidth: .infinity`（这是之前被拉伸的根因）；指标网格行距 12 → 16。
+
+### 遇到的问题
+
+- 先按"宽 300"实现时，内容宽 920 只能排 2 列，与验收预期冲突；改为 290 后同时满足"约 300"与三档列数预期。
+- 顺手把系统信息条也改成 adaptive 折行后，宽窗（1400）下字段会挤在左半边、右侧出现大片留白；既然需求是"保持不变"，回退为原来的 5 等宽 flexible 列（窄窗仍是轻微等比缩放，不折行也不截断）。
+- 用临时渲染 harness + 像素测量脚本核对（脚本与 harness 均已删除）：三种宽度下单卡实测 291×301pt 恒定，列数分别为 2 / 3 / 4，换行后左对齐。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 离屏渲染三档（内容宽 700 / 920 / 1400）与像素测量：卡片固定 291×301pt、列数 2/3/4、行尾留白自然，主题色/sparkline/网络双速率均正常。
+- 运行检查：新构建直跑 40s，`%CPU` ≈ 1.3、无子进程、`pgrep -x nettop` 为 0。
+- 残留风险：hover 手感仍需实机点验；内容宽 < 620pt 时每行只放 1 张卡（卡片不压缩，属预期行为）。
+
+### 13. 设置窗口通顶透明外观 + 打开时显示 Dock 图标（2026-10-09，codex/dashboard）
+
+### 改了什么
+
+- 设置窗口改系统设置 / AlDente 式统一外观：`styleMask` 增加 `.fullSizeContentView`、`titlebarAppearsTransparent = true`、`titleVisibility = .hidden`、`isMovableByWindowBackground = true`；不再有独立标题条与"StatsBar 设置"文字，侧边栏材质通到窗口顶部。
+- 侧边栏顶部不额外加内边距：`fullSizeContentView` 下系统安全区本身给 32pt，加 List 自身内边距后首行距顶 42pt，满足"约 40pt"且交通灯（占 9–23pt）不遮挡条目。
+- 右侧内容区顶部 padding 由 22 改为 12（详情内容从约 44pt 开始），与侧边栏 42pt 顶部留白对齐。
+- 打开设置时 `NSApp.setActivationPolicy(.regular)` 并 activate + `makeKeyAndOrderFront`（Dock 出现图标、⌘Tab 可切回、被盖住可从 Dock 找回）；关窗后（下一轮 runloop）切回 `.accessory`，Dock 图标随之消失；窗口对象复用，重复点"设置…"不会新建窗口。
+
+### 怎么实现的
+
+- 改动集中在 `SettingsWindowController`：`present()` 切 `.regular` 并前置，`windowWillClose` 异步切回 `.accessory`，`makeWindow()` 设置新的 styleMask / 标题栏属性；`SettingsView` 只调整了详情列的内边距。
+- 激活策略 API 返回 `Bool`，统一用 `_ = NSApp.setActivationPolicy(...)` 避免未使用结果告警。
+- 切回 accessory 放在 `DispatchQueue.main.async` 且加 `window?.isVisible != true` 守卫：等窗口真正关闭后再切，且若期间又打开了设置窗口则不切（避免 Dock 图标闪烁/误切）。
+
+### 遇到的问题
+
+- 最初按需求在侧边栏加 40pt `safeAreaInset`，实测首行距顶变成 82pt（系统 32 + 自加 40 + List 10），比要求的"约 40pt"深一倍；去掉自加内边距后为 42pt。
+- 详情列顶部仍用 22pt 内边距时会比侧边栏低 12pt；改成 12pt 后与侧边栏对齐。
+- `windowWillClose` 回调早于窗口真正消失，直接切策略可能造成图标先消失；改为异步 + 可见性守卫。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 临时探针（`DevWindowProbe`，已删除）用打包后的 .app 直跑：激活策略 `accessory → regular → accessory`；`styleMask` 含 `.fullSizeContentView`、`titlebarAppearsTransparent = true`、`titleVisibility = .hidden`、`movableByWindowBackground = true`；侧栏首行距顶 42pt、交通灯 9–23pt；连续 `present()` 两次得到同一窗口实例且 `NSApp.windows.count == 1`。
+- 窗口视图结构：侧栏列无独立 titlebar 背板（背景通顶），详情列顶部 32pt 为 NSScrollPocket/Backdrop（工具区），内容文档从 32pt 起。
+- 运行检查：新构建直跑两轮（25s / 45s），`%CPU` ≈ 0.7–1.3、无子进程、`pgrep -x nettop` 为 0；菜单栏图标与 Popover 相关代码未改动。
+- 残留风险：Dock 图标进出、⌘Tab 切回与窗口拖动需真机肉眼确认（LSUIElement 应用无法脚本化验证 Dock/⌘Tab）；窗口材质模糊在离屏截图中不稳定，未做像素级核对。

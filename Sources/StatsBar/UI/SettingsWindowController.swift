@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class SettingsWindowController: NSWindowController {
-    init(store: SettingsStore) {
-        let hostingController = NSHostingController(rootView: SettingsView(store: store))
-        let window = NSWindow(contentViewController: hostingController)
-        window.title = "StatsBar 设置"
-        window.setContentSize(NSSize(width: 640, height: 480))
-        window.minSize = NSSize(width: 640, height: 480)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.isReleasedWhenClosed = false
-        window.center()
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    private let store: SettingsStore
+    private let monitor: SystemMonitor
+    private var savedFrame: NSRect?
 
-        super.init(window: window)
+    private static let defaultContentSize = NSSize(width: 1160, height: 760)
+    private static let minimumContentSize = NSSize(width: 760, height: 520)
+
+    init(store: SettingsStore, monitor: SystemMonitor) {
+        self.store = store
+        self.monitor = monitor
+        super.init(window: nil)
     }
 
     @available(*, unavailable)
@@ -22,8 +22,64 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func present() {
+        // The app itself is a menu bar accessory; while the settings window is
+        // open it becomes a regular app so the Dock icon and ⌘Tab can bring the
+        // window back when it is covered by other windows.
+        _ = NSApp.setActivationPolicy(.regular)
+
+        let window = self.window ?? makeWindow()
+        let needsContent = window.contentViewController == nil
+        if needsContent {
+            window.contentViewController = makeHostingController()
+        }
         showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
+        if needsContent, let savedFrame {
+            window.setFrame(savedFrame, display: true)
+        }
+        window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    /// Drops the SwiftUI tree when the window closes so the dashboard's
+    /// Charts views are released while the window is not in use. The app drops
+    /// the Dock icon again once the window is really gone.
+    func windowWillClose(_ notification: Notification) {
+        guard let window else { return }
+        savedFrame = window.frame
+        window.contentViewController = nil
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.isVisible != true else { return }
+            _ = NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    private func makeHostingController() -> NSHostingController<SettingsView> {
+        NSHostingController(rootView: SettingsView(store: store, monitor: monitor))
+    }
+
+    /// The window is created on first use so the dashboard's Charts views do
+    /// not exist while the settings window has never been opened.
+    private func makeWindow() -> NSWindow {
+        let window = NSWindow(contentViewController: makeHostingController())
+        window.title = "StatsBar 设置"
+        window.setContentSize(Self.defaultContentSize)
+        window.styleMask = [
+            .titled,
+            .closable,
+            .miniaturizable,
+            .resizable,
+            .fullSizeContentView
+        ]
+        // Unified, edge-to-edge chrome: no separate title bar band.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.minSize = Self.minimumContentSize
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        self.window = window
+        return window
     }
 }

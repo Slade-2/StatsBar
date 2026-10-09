@@ -44,6 +44,14 @@ nonisolated struct PieSliceShape: Shape {
     var outerRadius: CGFloat
     let gap: Double = 1.5 // gap between slices
 
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(startDegrees, endDegrees) }
+        set {
+            startDegrees = newValue.first
+            endDegrees = newValue.second
+        }
+    }
+
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         var path = Path()
