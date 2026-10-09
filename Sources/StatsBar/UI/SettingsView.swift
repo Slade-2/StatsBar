@@ -15,11 +15,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.symbolName)
-                    .tag(section)
-            }
-            .listStyle(.sidebar)
+            SettingsSidebarView(selection: $selection)
             .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 200)
         } detail: {
             ScrollView {
@@ -30,7 +26,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: 920, minHeight: 520)
     }
 
     @ViewBuilder
@@ -335,108 +331,109 @@ struct SettingsView: View {
     }
 
     private var cpuSettings: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("CPU", subtitle: "配置点击 CPU 图标后显示的卡片与顺序")
-            GroupBox("详情卡片") {
-                detailCardList(
-                    cards: store.settings.cpu.cards,
-                    setVisible: { card, visible in
-                        store.updateCards(\.cpu.cards) {
-                            $0.setVisible(visible, for: card)
-                        }
-                    },
-                    move: { card, offset in
-                        store.updateCards(\.cpu.cards) {
-                            $0.move(card, by: offset)
-                        }
-                    }
-                )
-            }
-        }
+        metricDetailSettings(
+            title: "CPU和GPU",
+            subtitle: "配置点击 CPU 图标后显示的卡片与顺序",
+            metric: .cpu,
+            cards: \.cpu.cards
+        )
     }
 
     private var memorySettings: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("内存", subtitle: "配置点击内存图标后显示的卡片与顺序")
-            GroupBox("详情卡片") {
-                detailCardList(
-                    cards: store.settings.memory.cards,
-                    setVisible: { card, visible in
-                        store.updateCards(\.memory.cards) {
-                            $0.setVisible(visible, for: card)
-                        }
-                    },
-                    move: { card, offset in
-                        store.updateCards(\.memory.cards) {
-                            $0.move(card, by: offset)
-                        }
-                    }
-                )
-            }
-        }
+        metricDetailSettings(
+            title: "内存",
+            subtitle: "配置点击内存图标后显示的卡片与顺序",
+            metric: .memory,
+            cards: \.memory.cards
+        )
     }
 
     private var diskSettings: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("硬盘", subtitle: "配置点击硬盘图标后显示的卡片与顺序")
-            GroupBox("详情卡片") {
-                detailCardList(
-                    cards: store.settings.disk.cards,
-                    setVisible: { card, visible in
-                        store.updateCards(\.disk.cards) {
-                            $0.setVisible(visible, for: card)
-                        }
-                    },
-                    move: { card, offset in
-                        store.updateCards(\.disk.cards) {
-                            $0.move(card, by: offset)
-                        }
-                    }
-                )
-            }
-        }
+        metricDetailSettings(
+            title: "硬盘",
+            subtitle: "配置点击硬盘图标后显示的卡片与顺序",
+            metric: .disk,
+            cards: \.disk.cards
+        )
     }
 
     private var networkSettings: some View {
+        metricDetailSettings(
+            title: "网络",
+            subtitle: "配置点击网络图标后显示的卡片与顺序",
+            metric: .network,
+            cards: \.network.cards
+        )
+    }
+
+    /// Card visibility on the left, live popup preview on the right. Both
+    /// sides read the same `CardPreferences`; ordering is driven by dragging
+    /// cards inside the preview.
+    private func metricDetailSettings<Card: DetailCard>(
+        title: String,
+        subtitle: String,
+        metric: MonitorMetric,
+        cards keyPath: WritableKeyPath<AppSettings, CardPreferences<Card>>
+    ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("网络", subtitle: "配置点击网络图标后显示的卡片与顺序")
-            GroupBox("详情卡片") {
-                detailCardList(
-                    cards: store.settings.network.cards,
-                    setVisible: { card, visible in
-                        store.updateCards(\.network.cards) {
-                            $0.setVisible(visible, for: card)
+            settingsTitle(title, subtitle: subtitle)
+            HStack(alignment: .top, spacing: 20) {
+                GroupBox("详情卡片") {
+                    detailCardList(
+                        cards: store.settings[keyPath: keyPath],
+                        setVisible: { card, visible in
+                            store.updateCards(keyPath) {
+                                $0.setVisible(visible, for: card)
+                            }
                         }
-                    },
-                    move: { card, offset in
-                        store.updateCards(\.network.cards) {
-                            $0.move(card, by: offset)
+                    )
+                }
+                .frame(minWidth: 190, idealWidth: 210, maxWidth: 240)
+
+                GroupBox("弹窗预览") {
+                    ScrollView(.vertical) {
+                        DetailCardPreviewPane(
+                            visibleCards: store.settings[keyPath: keyPath].visibleCards,
+                            onCommitOrder: { visibleOrder in
+                                store.updateCards(keyPath) {
+                                    $0.applyVisibleOrder(visibleOrder)
+                                }
+                            }
+                        ) { card in
+                            MetricDetailCardContent(
+                                monitor: monitor,
+                                settingsStore: store,
+                                metric: metric,
+                                cardID: card.id,
+                                showsHistoryCharts: true
+                            )
                         }
                     }
-                )
+                    .frame(height: 560)
+                }
             }
         }
     }
 
     private func detailCardList<Card: DetailCard>(
         cards: CardPreferences<Card>,
-        setVisible: @escaping (Card, Bool) -> Void,
-        move: @escaping (Card, Int) -> Void
+        setVisible: @escaping (Card, Bool) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(cards.entries.enumerated()), id: \.element.id) { index, entry in
+            ForEach(Array(cards.entries.enumerated()), id: \.element.id) { _, entry in
                 if let card = Card(rawValue: entry.id) {
                     detailCardRow(
                         card: card,
-                        isFirst: index == 0,
-                        isLast: index == cards.entries.count - 1,
                         isVisible: entry.visible,
                         canHide: !(entry.visible && cards.visibleCount <= 1),
-                        setVisible: setVisible,
-                        move: move
+                        setVisible: setVisible
                     )
                 }
             }
+            Text("预览区内按住卡片上下拖动可调整顺序")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -444,32 +441,13 @@ struct SettingsView: View {
 
     private func detailCardRow<Card: DetailCard>(
         card: Card,
-        isFirst: Bool,
-        isLast: Bool,
         isVisible: Bool,
         canHide: Bool,
-        setVisible: @escaping (Card, Bool) -> Void,
-        move: @escaping (Card, Int) -> Void
+        setVisible: @escaping (Card, Bool) -> Void
     ) -> some View {
         HStack(spacing: 8) {
             Text(card.title)
             Spacer(minLength: 8)
-            Button {
-                move(card, -1)
-            } label: {
-                Image(systemName: "arrow.up")
-            }
-            .buttonStyle(.borderless)
-            .disabled(isFirst)
-            .help("上移")
-            Button {
-                move(card, 1)
-            } label: {
-                Image(systemName: "arrow.down")
-            }
-            .buttonStyle(.borderless)
-            .disabled(isLast)
-            .help("下移")
             Toggle(
                 "",
                 isOn: Binding(
@@ -513,7 +491,36 @@ struct SettingsView: View {
     }
 }
 
-private enum SettingsSection: String, CaseIterable, Identifiable {
+/// Sidebar of the settings window: the dashboard stands alone, the hardware
+/// metrics are grouped together and the launcher/general pages live under
+/// "功能".
+struct SettingsSidebarView: View {
+    @Binding var selection: SettingsSection?
+
+    var body: some View {
+        List(selection: $selection) {
+            sidebarRow(.dashboard)
+            Section("硬件") {
+                ForEach(SettingsSection.hardwareSections) { section in
+                    sidebarRow(section)
+                }
+            }
+            Section("功能") {
+                ForEach(SettingsSection.featureSections) { section in
+                    sidebarRow(section)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private func sidebarRow(_ section: SettingsSection) -> some View {
+        Label(section.title, systemImage: section.symbolName)
+            .tag(section)
+    }
+}
+
+enum SettingsSection: String, Identifiable {
     case dashboard
     case general
     case radial
@@ -524,6 +531,9 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    static let hardwareSections: [SettingsSection] = [.cpu, .memory, .disk, .network]
+    static let featureSections: [SettingsSection] = [.radial, .general]
+
     var title: String {
         switch self {
         case .dashboard:
@@ -533,7 +543,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .radial:
             return "径向菜单"
         case .cpu:
-            return "CPU"
+            return "CPU和GPU"
         case .memory:
             return "内存"
         case .disk:

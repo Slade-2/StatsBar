@@ -169,7 +169,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         let rootView = MetricDetailView(
             monitor: monitor,
-            historyStore: monitor.historyStore,
             popoverState: popoverState,
             settingsStore: settingsStore,
             metric: metric,

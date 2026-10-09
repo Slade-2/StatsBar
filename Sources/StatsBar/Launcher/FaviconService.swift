@@ -1,8 +1,17 @@
 import AppKit
 import Foundation
+import ImageIO
 
 actor FaviconService {
     static let shared = FaviconService()
+
+    /// Both the declared and the actually received body are capped: the site
+    /// URL is user controlled, so a hostile response must not be able to
+    /// balloon memory before it is discarded.
+    private static let maximumResponseBytes = 2 * 1024 * 1024
+    /// Decoded bitmaps above these bounds are dropped before decoding.
+    private static let maximumPixelDimension = 4_096
+    private static let maximumPixelCount = 16_777_216
 
     private static let userAgent = [
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
@@ -111,12 +120,31 @@ actor FaviconService {
             forHTTPHeaderField: "Accept"
         )
 
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (stream, response) = try? await session.bytes(for: request),
               let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode) else {
             return nil
         }
-        return data
+
+        // Content-Length is only a hint (it can be missing or wrong), the
+        // streamed read below enforces the same limit on the real body.
+        if httpResponse.expectedContentLength > Int64(maximumResponseBytes) {
+            return nil
+        }
+
+        var body = Data()
+        body.reserveCapacity(64 * 1024)
+        do {
+            for try await byte in stream {
+                body.append(byte)
+                if body.count > maximumResponseBytes {
+                    return nil
+                }
+            }
+        } catch {
+            return nil
+        }
+        return body
     }
 
     private nonisolated static func decodeHTML(_ data: Data) -> String? {
@@ -244,7 +272,20 @@ actor FaviconService {
     }
 
     private nonisolated static func pngData(from data: Data) -> Data? {
-        guard let image = NSImage(data: data),
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(
+                  source,
+                  0,
+                  nil
+              ) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0,
+              height > 0,
+              width <= maximumPixelDimension,
+              height <= maximumPixelDimension,
+              width * height <= maximumPixelCount,
+              let image = NSImage(data: data),
               image.isValid,
               image.size.width > 0,
               image.size.height > 0,

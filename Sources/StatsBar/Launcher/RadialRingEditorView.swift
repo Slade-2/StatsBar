@@ -45,16 +45,6 @@ struct RadialRingEditorView: View {
         )
     }
 
-    /// Items and the trailing "+" slot share the circle, so every slice angle
-    /// is computed against the slot count to match the real launcher layout.
-    private var slotTotal: Int {
-        min(items.count + 1, RadialLauncherSettings.maxItemCount)
-    }
-
-    private var showsAddSlice: Bool {
-        items.count < RadialLauncherSettings.maxItemCount
-    }
-
     private var selectedItem: PinnedLaunchItem? {
         guard let selectedItemID else { return nil }
         return items.first { $0.id == selectedItemID }
@@ -96,13 +86,28 @@ struct RadialRingEditorView: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 10) {
             Text("固定条目")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
             Text("\(items.count)/\(RadialLauncherSettings.maxItemCount)")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+            Button {
+                isShowingAddMenu = true
+            } label: {
+                Label("添加", systemImage: "plus")
+            }
+            .controlSize(.small)
+            .disabled(items.count >= RadialLauncherSettings.maxItemCount)
+            .help(
+                items.count >= RadialLauncherSettings.maxItemCount
+                    ? "固定条目已满"
+                    : "添加应用或网页"
+            )
+            .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
+                addMenuContent
+            }
         }
     }
 
@@ -113,12 +118,10 @@ struct RadialRingEditorView: View {
                 .frame(width: outerRadius * 2, height: outerRadius * 2)
                 .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                sliceView(for: item, index: index, total: slotTotal)
+                sliceView(for: item, index: index, total: items.count)
             }
             if items.isEmpty {
                 emptyRing
-            } else if showsAddSlice {
-                addSlice
             }
             centerPreview
                 .frame(width: innerRadius * 2, height: innerRadius * 2)
@@ -202,89 +205,15 @@ struct RadialRingEditorView: View {
         }
     }
 
-    private var addSlice: some View {
-        let index = items.count
-        let math = RadialLauncherMath.getSliceMath(index: index, total: slotTotal)
-
-        return PieSliceShape(
-            startDegrees: math.start,
-            endDegrees: math.end,
-            innerRadius: innerRadius,
-            outerRadius: outerRadius
-        )
-        .fill(Color.white.opacity(0.03))
-        .overlay(
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
+    /// Dashed full ring shown while no items are pinned. The ring itself never
+    /// carries the add affordance; adding lives in the header button.
+    private var emptyRing: some View {
+        Circle()
             .stroke(
                 Color.secondary.opacity(0.7),
                 style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
             )
-        )
-        .overlay {
-            ZStack {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .position(
-                        x: previewSize / 2
-                            + cos(math.mid * .pi / 180) * (innerRadius + outerRadius) / 2,
-                        y: previewSize / 2
-                            + sin(math.mid * .pi / 180) * (innerRadius + outerRadius) / 2
-                    )
-            }
-        }
-        .contentShape(
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-        )
-        .onTapGesture {
-            isShowingAddMenu = true
-        }
-        .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
-            addMenuContent
-        }
-        .help("添加应用或网页")
-    }
-
-    /// Dashed full ring shown while no items are pinned; the whole annulus is
-    /// the tap target for the add menu.
-    private var emptyRing: some View {
-        ZStack {
-            Circle()
-                .stroke(
-                    Color.secondary.opacity(0.7),
-                    style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
-                )
-                .frame(width: outerRadius * 2, height: outerRadius * 2)
-            Image(systemName: "plus")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .offset(y: -(innerRadius + outerRadius) / 2)
-        }
-        .contentShape(
-            PieSliceShape(
-                startDegrees: -270,
-                endDegrees: 90,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-        )
-        .onTapGesture {
-            isShowingAddMenu = true
-        }
-        .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
-            addMenuContent
-        }
-        .help("添加应用或网页")
+            .frame(width: outerRadius * 2, height: outerRadius * 2)
     }
 
     private var addMenuContent: some View {
@@ -328,7 +257,7 @@ struct RadialRingEditorView: View {
                             .frame(width: innerRadius * 1.6)
                     }
                 } else if items.isEmpty {
-                    Text("点击 + 添加应用/网页")
+                    Text("点上方「+ 添加」\n新建条目")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.75))
                         .multilineTextAlignment(.center)
@@ -384,7 +313,7 @@ struct RadialRingEditorView: View {
             in: CGSize(width: previewSize, height: previewSize),
             innerRadius: innerRadius,
             outerRadius: outerRadius,
-            total: slotTotal
+            total: items.count
         )
     }
 
@@ -497,7 +426,7 @@ struct RadialRingEditorView: View {
             in: CGSize(width: previewSize, height: previewSize),
             innerRadius: innerRadius,
             outerRadius: outerRadius,
-            total: slotTotal
+            total: items.count
         ), items.indices.contains(index) else {
             hoveredItemID = nil
             return

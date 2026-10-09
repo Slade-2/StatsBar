@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MainMenu.install()
         settingsWindowController = SettingsWindowController(
             store: settingsStore,
             monitor: monitor

@@ -8,7 +8,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var savedFrame: NSRect?
 
     private static let defaultContentSize = NSSize(width: 1160, height: 760)
-    private static let minimumContentSize = NSSize(width: 760, height: 520)
+    private static let minimumContentSize = NSSize(width: 920, height: 520)
 
     init(store: SettingsStore, monitor: SystemMonitor) {
         self.store = store
