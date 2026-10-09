@@ -11,10 +11,18 @@ struct DashboardView: View {
     @State private var info: SystemHardwareInfo?
     @State private var pressureBand: MemoryPressureBand = .normal
 
-    /// Fixed three columns: CPU/GPU/内存 on the first row, 硬盘/网络 on the second.
-    private static let metricColumns: [GridItem] = (0..<3).map { _ in
-        GridItem(.flexible(), spacing: 12, alignment: .top)
-    }
+    /// Fixed-size cards: the number of columns follows the available width and
+    /// extra cards wrap onto the next row, cards themselves never stretch.
+    private static let metricColumns = [
+        GridItem(
+            .adaptive(
+                minimum: DashboardLayout.cardWidth,
+                maximum: DashboardLayout.cardWidth
+            ),
+            spacing: DashboardLayout.spacing,
+            alignment: .top
+        )
+    ]
     private static let infoColumns: [GridItem] = (0..<5).map { index in
         GridItem(
             .flexible(),
@@ -95,7 +103,11 @@ struct DashboardView: View {
     private var metricSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("实时指标")
-            LazyVGrid(columns: Self.metricColumns, alignment: .leading, spacing: 12) {
+            LazyVGrid(
+                columns: Self.metricColumns,
+                alignment: .leading,
+                spacing: DashboardLayout.spacing
+            ) {
                 cpuCard
                 gpuCard
                 memoryCard
@@ -381,6 +393,14 @@ private enum DashboardTheme {
     static let network = Color(red: 100 / 255, green: 210 / 255, blue: 255 / 255)
 }
 
+/// Fixed metric card geometry: across all window widths the cards keep this
+/// size and only the column count changes.
+private enum DashboardLayout {
+    static let cardWidth: CGFloat = 290
+    static let cardHeight: CGFloat = 300
+    static let spacing: CGFloat = 16
+}
+
 private struct DashboardSparklineConfiguration {
     let historyStore: HistoryStore
     let metrics: SystemMetrics
@@ -417,7 +437,12 @@ private struct DashboardMetricCard<Content: View>: View {
                 .frame(height: 90)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 296, alignment: .topLeading)
+        .frame(
+            minWidth: DashboardLayout.cardWidth,
+            maxWidth: DashboardLayout.cardWidth,
+            minHeight: DashboardLayout.cardHeight,
+            alignment: .topLeading
+        )
         .dashboardCardBackground(accent: accent)
     }
 
