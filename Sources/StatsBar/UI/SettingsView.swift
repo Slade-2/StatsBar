@@ -34,8 +34,10 @@ struct SettingsView: View {
         switch selection ?? .dashboard {
         case .dashboard:
             DashboardView(monitor: monitor)
+        case .hardwareMonitor:
+            hardwareMonitorSettings
         case .general:
-            generalSettings
+            GeneralSettingsView()
         case .radial:
             radialLauncherSettings
         case .cpu:
@@ -53,10 +55,16 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             settingsTitle("径向菜单", subtitle: "按住自定义快捷键在鼠标处弹出圆环启动器")
             GroupBox("开关") {
-                Toggle(
-                    "启用径向菜单",
-                    isOn: binding(\.radialLauncher.enabled)
-                )
+                HStack {
+                    Text("启用径向菜单")
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: binding(\.radialLauncher.enabled)
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -261,21 +269,27 @@ struct SettingsView: View {
         return PinnedLaunchItem(name: name, kind: .app(bookmark: data))
     }
 
-    private var generalSettings: some View {
+    private var hardwareMonitorSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
-            settingsTitle("通用", subtitle: "选择状态栏项目并调整布局")
+            settingsTitle("硬件监控设置", subtitle: "选择状态栏项目并调整布局")
             GroupBox("显示项目") {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(MonitorMetric.allCases) { metric in
-                        Toggle(
-                            isOn: Binding(
-                                get: { store.settings.enabledMetrics.contains(metric) },
-                                set: { store.setMetric(metric, enabled: $0) }
-                            )
-                        ) {
+                        HStack(spacing: 8) {
                             Label(metric.title, systemImage: metric.symbolName)
+                            Spacer(minLength: 8)
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { store.settings.enabledMetrics.contains(metric) },
+                                    set: { store.setMetric(metric, enabled: $0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .disabled(isLastEnabledMetric(metric))
                         }
-                        .disabled(isLastEnabledMetric(metric))
+                        .padding(.vertical, 2)
                     }
                 }
                 .padding(6)
@@ -491,9 +505,9 @@ struct SettingsView: View {
     }
 }
 
-/// Sidebar of the settings window: the dashboard stands alone, the hardware
-/// metrics are grouped together and the launcher/general pages live under
-/// "功能".
+/// Sidebar of the settings window: the dashboard stands alone; the hardware
+/// pages (monitor controls first), the launcher and the app-level general
+/// page live in their own groups.
 struct SettingsSidebarView: View {
     @Binding var selection: SettingsSection?
 
@@ -510,6 +524,11 @@ struct SettingsSidebarView: View {
                     sidebarRow(section)
                 }
             }
+            Section("其他") {
+                ForEach(SettingsSection.otherSections) { section in
+                    sidebarRow(section)
+                }
+            }
         }
         .listStyle(.sidebar)
     }
@@ -522,24 +541,32 @@ struct SettingsSidebarView: View {
 
 enum SettingsSection: String, Identifiable {
     case dashboard
-    case general
+    case hardwareMonitor
     case radial
     case cpu
     case memory
     case disk
     case network
+    case general
 
     var id: String { rawValue }
 
-    static let hardwareSections: [SettingsSection] = [.cpu, .memory, .disk, .network]
-    static let featureSections: [SettingsSection] = [.radial, .general]
+    static let hardwareSections: [SettingsSection] = [
+        .hardwareMonitor,
+        .cpu,
+        .memory,
+        .disk,
+        .network
+    ]
+    static let featureSections: [SettingsSection] = [.radial]
+    static let otherSections: [SettingsSection] = [.general]
 
     var title: String {
         switch self {
         case .dashboard:
             return "仪表盘"
-        case .general:
-            return "通用"
+        case .hardwareMonitor:
+            return "硬件监控设置"
         case .radial:
             return "径向菜单"
         case .cpu:
@@ -550,6 +577,8 @@ enum SettingsSection: String, Identifiable {
             return "硬盘"
         case .network:
             return "网络"
+        case .general:
+            return "通用"
         }
     }
 
@@ -557,6 +586,8 @@ enum SettingsSection: String, Identifiable {
         switch self {
         case .dashboard:
             return "square.grid.2x2"
+        case .hardwareMonitor:
+            return "slider.horizontal.3"
         case .general:
             return "gearshape"
         case .radial:

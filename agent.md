@@ -311,3 +311,34 @@
 - 本次 `agent.md` 自动合并成功（main 侧与分支侧均为追加，无冲突，第 1–13 节 + 第 14–15 节完整保留）。
 - 合并后在 main 上重新 `swift package clean` + `swift build` / `swift build -c release`（均 0 warning）、`scripts/build-app.sh release` + `codesign --verify --deep --strict` 全部通过。
 - 分支 `codex/polish` 保留（本地与远端均存在），便于后续继续迭代。
+
+### 16. 设置结构调整：硬件监控设置 / 「其他·通用」/ 全页滑动开关（2026-10-09，codex/settings-regroup）
+
+### 改了什么
+
+- 原「功能」组下的「通用」页整页移入「硬件」组并排第一，改名「硬件监控设置」（页面内容与逻辑不变：显示项目 / 图标间距 / 历史曲线时间范围 / 恢复默认值）；侧边栏分组常量改为「硬件 = [硬件监控设置, CPU和GPU, 内存, 硬盘, 网络]」「功能 = [径向菜单]」。`SettingsSection` 旧 `.general` 改名 `.hardwareMonitor`（icon `slider.horizontal.3`），新 `.general`（icon `gearshape`）留给全软件级通用页。
+- 新增「其他」组与真正的「通用」页（`UI/GeneralSettingsView.swift`）：版本号只读文本（Info.plist `CFBundleShortVersionString`，有 `CFBundleVersion` 时显示 `1.0.0 (1)`）；开机自启滑动开关，走 `SMAppService.mainApp.register()/unregister()`，状态只读 `SMAppService.mainApp.status`（AppSettings 未新增字段），非 .app 场景（裸二进制）开关禁用并显示小字提示；检查更新按钮请求 `api.github.com/repos/Slade-2/StatsBar/releases/latest`（10s 超时、无令牌、无弹窗），就地显示四态：已是最新 / 发现新版本 vX.Y.Z（打开下载页）/ 暂时无法检查更新（404，打开仓库）/ 检查失败：原因。
+- 全设置页开关统一滑动样式：硬件监控设置的显示项目、径向菜单的启用开关改为「文字左 + 右侧 `.toggleStyle(.switch)`」，硬件卡片行与新的开机自启开关同样式，代码中不再存在复选框式 Toggle。
+
+### 怎么实现的
+
+- 新增 `App/LaunchAtLogin.swift`（`LaunchAtLoginModel`：`bundleURL.pathExtension == "app"` 判定可注册场景；`.enabled/.requiresApproval` 视为开，`.notRegistered/.notFound` 视为关；register/unregister 失败回读 status 并用小字显示原因）与 `App/UpdateChecker.swift`（`AppVersion` 版本文本；`VersionNumber` 逐段数字比较，支持 `v` 前缀与 `1.2.0-beta` 形式；`UpdateChecker.checkLatestRelease` 只凭状态码分流 404/200/其他，URLRequest timeout 10s，逐类 URLError 给中文原因）。
+- `UI/GeneralSettingsView.swift` 内含 `UpdateCheckModel`（idle/checking/upToDate/updateAvailable/unavailable/failed），状态文案与「打开下载页 / 打开仓库」按钮由状态推导；下载页 URL 缺失时回退 `releases` 页，404 回退仓库首页。
+- 侧边栏新增 `otherSections` 与 `Section("其他")`；`SettingsView` 的 switch 分支接新页面，旧 `generalSettings` 改名为 `hardwareMonitorSettings` 并只改标题。
+
+### 遇到的问题
+
+- SwiftUI 设置窗口 (`NavigationSplitView` + `List` vibrancy) 的离屏抓帧：`cacheDisplay` 只剩空白（与第 14 节一致）；`CALayer.render(in:)` 能抓到，但需要先把 `NSApp.appearance` 固定为 `aqua` 并给上下文填白底（否则深色外观下白字渲染在透明底上看似空白），且要自行翻转 Y 轴。
+- 侧边栏行文字在视图层级里取不到（行是 `CellHostingView`，无 NSTextField、无 a11y label）；改为渲染 `SwiftUIOutlineListView` 的 layer 抓帧核对（11 行 = 1 仪表盘 + 3 组页眉 + 7 条目，文字与分组目视确认）。
+- 本机有一个 14:24 起在跑的旧 StatsBar 实例，`open build/StatsBar.app` 只会激活它、不会启动新构建（探针一直没有输出）；先 `kill` 旧实例后验证才生效。验证结束用最终 release 构建重新 `open` 恢复菜单栏。
+- 更新检查的三态验证用临时 `URLProtocol` mock（200/404/500/坏 JSON/不响应），其中「不响应」真实走 10s 请求超时（实测 10.0s）；因为仓库私有，未 mock 时的真实请求会 404。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过 0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict` 通过；release 二进制含「硬件监控设置 / 暂时无法检查更新 / 登录时自动启动 StatsBar」等新字符串且不含任何 DevProbe 残留。
+- 离屏抓帧（临时探针已删除）：8 个分区的窗口抓帧 + 侧边栏抓帧；侧边栏结构 = 仪表盘 / 硬件[硬件监控设置, CPU和GPU, 内存, 硬盘, 网络] / 功能[径向菜单] / 其他[通用]，两页标题分别为「硬件监控设置」「通用」；每页开关数（硬件监控 4 / CPU 5 / 内存 3 / 硬盘 2 / 网络 2 / 径向 1 / 通用 1）全部为 NSSwitch（54×24），无复选框式开关。
+- 通用页四态抓帧：`1.0.0 (1)`；「已是最新版本」；「发现新版本 v9.9.9」+「打开下载页」；「暂时无法检查更新」+「打开仓库」。裸二进制（`.build/debug/StatsBar`）运行时开机自启开关禁用 + 「当前未以 .app 形式运行」提示。
+- 更新检查逻辑 mock 用例全部 PASS：同版本/旧版本 → 已是最新；v9.9.9 → 新版本；404 → 无法检查 + 打开仓库；500 / 坏 JSON / 缺 tag → 检查失败原因；10s 超时 → 请求超时（elapsed 10.0s）；版本比较 8 组（v9.9.9>1.0.0、1.0.10>1.0.9、1.2.0=1.2、1.2.0-beta.1=1.2.0 等）全对。
+- 开机自启（`open` 启动 .app）：register 后 `SMAppService.mainApp.status == .enabled`，`sfltool dumpbtm` 该条目 `Disposition: [enabled, allowed, notified]`（Generation 1，Identifier `2.com.example.StatsBar`）；unregister 后 status 回 `.notRegistered`、BTM 条目变 `[disabled, ...]`（Generation 2）；注册后退出应用、重启进程读到初始 `enabled=true`，与系统状态一致。验证过程最后已 unregister，未留登录项。
+- 常驻开销 A/B（`open` 启动、每轮 5 次采样）：新构建 CPU 2.7–5.9%、footprint 23.6–24.0MB；main 基线 CPU 3.0–15.1%、footprint 24–127MB（两轮波动大，为环境噪声）；两者均无子进程、`pgrep -x nettop` 为 0，未开进程/nettop 采样。
+- 残留风险：设置窗口打开时「开机自启开关在系统设置登录项中的可见/消失」与 Dock/⌘Tab 一样属 GUI 行为，本机无法脚本化截图系统设置，只能以 SMAppService.status + BTM 记录 flags 佐证，建议实机点验一次；「打开下载页 / 打开仓库」按钮只验证了 URL 与状态推导，未真实点击；CPU 对比受本机后台负载影响（main 基线自身波动到 15%），未做逐帧对比。
