@@ -238,3 +238,9 @@
 - 窗口视图结构：侧栏列无独立 titlebar 背板（背景通顶），详情列顶部 32pt 为 NSScrollPocket/Backdrop（工具区），内容文档从 32pt 起。
 - 运行检查：新构建直跑两轮（25s / 45s），`%CPU` ≈ 0.7–1.3、无子进程、`pgrep -x nettop` 为 0；菜单栏图标与 Popover 相关代码未改动。
 - 残留风险：Dock 图标进出、⌘Tab 切回与窗口拖动需真机肉眼确认（LSUIElement 应用无法脚本化验证 Dock/⌘Tab）；窗口材质模糊在离屏截图中不稳定，未做像素级核对。
+
+## 合并回 main（2026-10-09）
+
+- 用户确认后将 `codex/dashboard` 以 `--no-ff` 合并到 `main`，merge commit `af29216`，并推送到 `origin/main`。
+- 代码文件全部自动合并；仅 `agent.md` 冲突，按分支版本解决（主分支的精简版内容 + 分支新增的第 9–13 节记录，纯追加，无内容丢失）。
+- 分支 `codex/dashboard` 保留（本地与远端均存在），便于后续继续迭代。
