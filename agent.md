@@ -277,3 +277,30 @@
 - 设置探针：7 个分区各抓一帧（浅色外观看结构：左右两区、左列表行数与开关、无 ↑↓）；预览面板与真实弹窗（深色 ImageRenderer）在"隐藏核心使用率"与"拖动 ring→第 2 位"两种状态下逐卡对比，顺序完全一致；拖动后 `entries` = [cpuHistory, ring, gpuHistory, cores(隐藏), topProcesses]，隐藏卡槽位不变。
 - 运行检查：`open build/StatsBar.app` 40s，%CPU 1.8/0.9/0.8/0.4、RSS ≈61.0MB；同口径 main 基线（`git archive` 到 /tmp 打包后同法启动）1.6/1.5/0.9/0.8、RSS ≈60.5MB；两者均无子进程、`pgrep -x nettop` 为 0。
 - 残留风险：预览拖动的真机手感（跟手度、让位动画、长列表需先滚动再拖）需实机点验；侧边栏文字在离屏截图里不可见（vibrancy），只能按行结构与元数据核对；favicon 未覆盖"Content-Length 谎报偏小"的对抗用例（流式上限已兜底）。
+
+### 15. 两项修复：「+」移出圆环 + 文本框编辑快捷键（2026-10-09，codex/polish）
+
+### 改了什么
+
+- 径向菜单编辑器：圆环内彻底去掉 "+" 元素（删除上一版的虚线小圆徽标，0 条目空环上的 "+" 图标与整圈点击添加也一并移除，空环只剩虚线圆）；添加入口移到「固定条目」标题行右侧、`n/12` 计数旁，新增「+ 添加」按钮（`Label("添加", systemImage: "plus")` + `controlSize(.small)`），点击弹出原有菜单（添加应用 / 添加网页），条目满 12 时 `.disabled` 并显示"固定条目已满"提示；空环圆心提示改为"点上方「+ 添加」新建条目"。编辑器扇形、hover、拖动 index 口径（按条目数）沿用第 14 节实现，本次仅复测确认。
+- 新增 `App/MainMenu.swift`：`applicationDidFinishLaunching` 里安装标准主菜单 = App 菜单（关于 / 隐藏 / 隐藏其他 / 全部显示 / 退出）+ 编辑菜单（撤销 ⌘Z、重做 ⇧⌘Z、剪切 ⌘X、拷贝 ⌘C、粘贴 ⌘V、全选 ⌘A，target 全为 nil 走 responder chain）+ 窗口菜单（最小化 ⌘M、缩放、关闭窗口 ⌘W，并设为 `NSApp.windowsMenu`）。菜单不随激活策略卸载（回到 `.accessory` 也要靠它派发快捷键），状态栏右键菜单与 Popover 逻辑未改。
+
+### 怎么实现的
+
+- 编辑项用 `Selector(("undo:"))`、`#selector(NSText.cut(_:))` 等标准 action 构造 `NSMenuItem(title:action:keyEquivalent:)`，`target` 保持默认 nil；重做项设 `keyEquivalentModifierMask = [.command, .shift]`。
+- 菜单安装走 `NSApplication.shared`（而非 `NSApp`）：探针在 `NSApplication.shared` 创建前调用时，`NSApp.windowsMenu` 的隐式解包曾直接崩溃。
+- `CardPreferences` / 圆环数学等数据层未改动；设置页文本框仍是 SwiftUI `TextField`，只是现在有主菜单可以派发编辑快捷键。
+
+### 遇到的问题
+
+- 想端到端按 ⌘V 验证失败：本机没有可激活的 GUI 会话（应用 `NSApp.isActive` 恒为 false，窗口 `isKeyWindow`/`isMainWindow` 恒为 false，`screencapture` 也取不到屏），`sendEvent` 与 `menu.performKeyEquivalent` 只能匹配到菜单项，action 无法送到没有 key window 的 responder chain。改为三段证据：菜单结构（keyEquivalent + target=nil）、responder chain 解析（剪切/拷贝/粘贴/全选解析到 NSTextView，撤销/重做解析到 NSWindow）、按解析结果派发 action 的实际行为（粘贴/拷贝/剪切/全选/撤销全部生效）。
+- 内存对比一度出现 RSS 84–162MB 的读数；交替 A/B 复测后确认是 RSS 噪声（共享页记账），physical footprint 才是有效指标。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；release 二进制含 `MainMenu` 符号；`scripts/build-app.sh release` + `codesign --verify --deep --strict` 通过。
+- 圆环离屏测量（临时 DevProbe，已删除）：0 / 4 / 12 条目三种渲染；4 条目编辑器图标角度 -90/0/90/180，与真实启动器逐项一致（误差 0.00°）；12 条目为 -90 + i×30°；三种状态下扇环内"中性亮像素"计数均为 0（确认圆环内无 "+" 元素）；12/12 时「+ 添加」按钮渲染为禁用态，0/4 时为可用态，`n/12` 计数正常。
+- 添加菜单：临时钩子自动呈现「+ 添加」的 popover，真实窗口列表出现 `_NSPopoverWindow visible=true`，缓存截图内容为"添加应用 / 添加网页"（原菜单未变）。
+- 菜单探针：顶层 [StatsBar, 编辑, 窗口]；编辑项 keyEquivalent/action 为 z/z+shift/x/c/v/a → undo:/redo:/cut:/copy:/paste:/selectAll:，target 全为 nil；chain 解析与行为派发 PASS；`mainMenu.performKeyEquivalent(⌘V)` 返回 true（按键能匹配到菜单项）。
+- 运行：与 main 基线交替 A/B 三轮，idle CPU 基线 0.9/1.4/1.0% vs 本次 1.1/0.9/1.4%，physical footprint 基线 21.7/60.8/21.9MB vs 本次 23.2/23.1/23.1MB，持平；无子进程、`pgrep -x nettop` 为 0。
+- 残留风险：⌘V/⌘C/⌘X/⌘A/⌘Z 的真机按键派发需在真实桌面会话确认（本机无法激活应用）；设置窗口打开期间菜单栏出现属预期行为。

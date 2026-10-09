@@ -45,10 +45,6 @@ struct RadialRingEditorView: View {
         )
     }
 
-    private var showsAddSlice: Bool {
-        items.count < RadialLauncherSettings.maxItemCount
-    }
-
     private var selectedItem: PinnedLaunchItem? {
         guard let selectedItemID else { return nil }
         return items.first { $0.id == selectedItemID }
@@ -90,13 +86,28 @@ struct RadialRingEditorView: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 10) {
             Text("固定条目")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
             Text("\(items.count)/\(RadialLauncherSettings.maxItemCount)")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+            Button {
+                isShowingAddMenu = true
+            } label: {
+                Label("添加", systemImage: "plus")
+            }
+            .controlSize(.small)
+            .disabled(items.count >= RadialLauncherSettings.maxItemCount)
+            .help(
+                items.count >= RadialLauncherSettings.maxItemCount
+                    ? "固定条目已满"
+                    : "添加应用或网页"
+            )
+            .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
+                addMenuContent
+            }
         }
     }
 
@@ -111,8 +122,6 @@ struct RadialRingEditorView: View {
             }
             if items.isEmpty {
                 emptyRing
-            } else if showsAddSlice {
-                addBadge
             }
             centerPreview
                 .frame(width: innerRadius * 2, height: innerRadius * 2)
@@ -196,81 +205,15 @@ struct RadialRingEditorView: View {
         }
     }
 
-    /// The "+" affordance is an independent overlay: item slices always use
-    /// the real launcher's per-item angles, so the badge is drawn on the ring
-    /// boundary right after the last item instead of taking a slice slot.
-    private var addBadge: some View {
-        let sliceAngle = 360.0 / Double(items.count)
-        let boundaryAngle = -90.0 + (Double(items.count) - 0.5) * sliceAngle
-        let radians = boundaryAngle * .pi / 180
-        let midRadius = (innerRadius + outerRadius) / 2
-
-        return Button {
-            isShowingAddMenu = true
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(0.55))
-                Circle()
-                    .stroke(
-                        Color.secondary.opacity(0.8),
-                        style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
-                    )
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: addBadgeSize, height: addBadgeSize)
-        }
-        .buttonStyle(.plain)
-        .position(
-            x: previewSize / 2 + cos(radians) * midRadius,
-            y: previewSize / 2 + sin(radians) * midRadius
-        )
-        .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
-            addMenuContent
-        }
-        .help("添加应用或网页")
-    }
-
-    /// Keeps the badge clear of the neighbouring 42pt icons; the gap between
-    /// icon edges shrinks as the item count grows.
-    private var addBadgeSize: CGFloat {
-        let midRadius = (innerRadius + outerRadius) / 2
-        let iconSpacing = 2 * midRadius * sin(.pi / Double(items.count))
-        return min(40, max(26, iconSpacing - 44))
-    }
-
-    /// Dashed full ring shown while no items are pinned; the whole annulus is
-    /// the tap target for the add menu.
+    /// Dashed full ring shown while no items are pinned. The ring itself never
+    /// carries the add affordance; adding lives in the header button.
     private var emptyRing: some View {
-        ZStack {
-            Circle()
-                .stroke(
-                    Color.secondary.opacity(0.7),
-                    style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
-                )
-                .frame(width: outerRadius * 2, height: outerRadius * 2)
-            Image(systemName: "plus")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .offset(y: -(innerRadius + outerRadius) / 2)
-        }
-        .contentShape(
-            PieSliceShape(
-                startDegrees: -270,
-                endDegrees: 90,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
+        Circle()
+            .stroke(
+                Color.secondary.opacity(0.7),
+                style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
             )
-        )
-        .onTapGesture {
-            isShowingAddMenu = true
-        }
-        .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
-            addMenuContent
-        }
-        .help("添加应用或网页")
+            .frame(width: outerRadius * 2, height: outerRadius * 2)
     }
 
     private var addMenuContent: some View {
@@ -314,7 +257,7 @@ struct RadialRingEditorView: View {
                             .frame(width: innerRadius * 1.6)
                     }
                 } else if items.isEmpty {
-                    Text("点击 + 添加应用/网页")
+                    Text("点上方「+ 添加」\n新建条目")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.75))
                         .multilineTextAlignment(.center)
