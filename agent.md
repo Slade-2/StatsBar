@@ -152,3 +152,33 @@
 - 真实窗口抓帧（1160×760）：侧栏约 163pt，五张卡恰好一排，历史曲线区仍两列。
 - 运行检查：新构建直跑 45s，`%CPU` ≈ 2.0–2.3（直跑口径）、无子进程、`pgrep -x nettop` 为 0；未开启任何进程/网络进程采样。
 - 残留风险：sparkline 的 1 秒实时追加与 hover/history 卡观感属运行时行为，离屏渲染无法点验；设置窗口可见时比上一版多 5 个 32pt 高的小 Chart，常驻（窗口关闭）路径不新增定时器或采样，dashboard 打开时的开销未与上一版逐帧对比。
+
+### 11. 仪表盘按用户反馈调整：去掉历史区 + 3+2 大卡 + sparkline hover（2026-10-09，codex/dashboard）
+
+### 改了什么
+
+- 仪表盘移除底部"历史曲线"五张大卡区（Popover 内的历史曲线卡不动）；`DashboardView` 不再需要 `SettingsStore`，`SettingsView` 里的调用同步改为 `DashboardView(monitor:)`。
+- 指标卡由"一排 5 列紧凑卡"改为固定 3 列大卡：CPU/GPU/内存 一排、硬盘/网络 一排；大数值 32pt → 40pt（单位 15pt）、副指标 11pt → 12pt 且行距 4 → 8、sparkline 32pt → 90pt、卡片内边距 12 → 14、卡片最小高度 204 → 296。
+- sparkline 固定显示最近 10 分钟，不再跟随全局时间范围设置；新增 hover：竖直虚线 + 点标记 + 浮动提示（该点时间 + 数值），复用弹窗曲线同款 `chartOverlay` + `onContinuousHover` 模式，提示位置按绘图区夹取，移开鼠标即消失（实时追加不受影响）。
+- 网络卡改为"下载 ↓ / 上传 ↑"两列同级并列（同字号 40pt、同等突出），删除原"大数值 + 小副行"结构。
+
+### 怎么实现的
+
+- sparkline 仍复用 `HistorySeriesLoader`（取数 + 断段 + LTTB 降采样到 240 点 + nice 上界），时间范围固定 `.tenMinutes`，1 秒节拍仍由 `historyStore.$revision` 驱动，仅仪表盘可见时存在。
+- 数值与单位合并为单个 `Text`（`Text + Text`，40pt/15pt 混排），窄卡片整体等比缩放而不是把数字截断成 "…"；网络卡两列各占一半宽度。
+- 卡片主体抽成泛型 `DashboardMetricCard<Content>`（`@ViewBuilder` 内容），网络卡在内容里放双速率块，其余卡放"大数值 + 副指标行"。
+
+### 遇到的问题
+
+- `swift package clean` 后全量构建报 `unable to type-check this expression in reasonable time`（Chart 内容表达式过大），增量构建不报 → 把 Rule/Area/Line 三组 mark 拆成独立 `@ChartContentBuilder` 属性，并抽出 `seriesID(of:in:)`、`areaGradient(for:)` 辅助函数后通过。教训：类型检查结论必须以 clean build 为准。
+- 临时 hover 探针把 `HistoryChartPoint` 赋给 `DashboardSparklineHover` 时编译器只给 "failed to produce diagnostic for expression"（不给有效信息），修正类型后通过。
+- 窄窗口下网络卡两列速率被截断为 "·· B/s"（SwiftUI 对并列 Text 优先截断而非缩放），合并为单个 Text 后恢复正常。
+- 之前"宽窗自动折行"的自适应网格与新的 3+2 需求冲突（宽窗会变成 4 列），故改为固定 3 列：宽窗保持 3+2，窄窗卡片等比压缩而不再折行。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 临时离屏渲染（harness 已删除）：内容宽 990/946 → 无历史曲线区、3+2 大卡、网络双速率同级可见；597（≈最小窗口）与 544 不再出现截断；1250 宽窗仍保持 3 列。
+- hover 探针（临时 `STATSBAR_DEBUG_HOVER`，已删除）：渲染确认竖直虚线 + 点 + 时间/数值提示，提示在左/中/右三个位置都被夹在绘图区内（探针输出 inside=true）。
+- 运行检查：新构建直跑 40s，`%CPU` ≈ 1.8、无子进程、`pgrep -x nettop` 为 0；未开启进程/网络进程采样。
+- 残留风险：hover 的真机手感（跟随、消失时机）需用户点验；sparkline 固定 10 分钟，切换全局时间范围时仪表盘不变化（按需求）；仪表盘比上一版多 4 个更大的 Chart 同时可见，窗口打开时的开销未逐帧对比。
