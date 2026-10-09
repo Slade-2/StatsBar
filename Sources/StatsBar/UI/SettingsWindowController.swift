@@ -22,6 +22,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func present() {
+        // The app itself is a menu bar accessory; while the settings window is
+        // open it becomes a regular app so the Dock icon and ⌘Tab can bring the
+        // window back when it is covered by other windows.
+        _ = NSApp.setActivationPolicy(.regular)
+
         let window = self.window ?? makeWindow()
         let needsContent = window.contentViewController == nil
         if needsContent {
@@ -36,11 +41,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Drops the SwiftUI tree when the window closes so the dashboard's
-    /// Charts views are released while the window is not in use.
+    /// Charts views are released while the window is not in use. The app drops
+    /// the Dock icon again once the window is really gone.
     func windowWillClose(_ notification: Notification) {
         guard let window else { return }
         savedFrame = window.frame
         window.contentViewController = nil
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.isVisible != true else { return }
+            _ = NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     private func makeHostingController() -> NSHostingController<SettingsView> {
@@ -53,7 +64,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentViewController: makeHostingController())
         window.title = "StatsBar 设置"
         window.setContentSize(Self.defaultContentSize)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [
+            .titled,
+            .closable,
+            .miniaturizable,
+            .resizable,
+            .fullSizeContentView
+        ]
+        // Unified, edge-to-edge chrome: no separate title bar band.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
         window.minSize = Self.minimumContentSize
         window.isReleasedWhenClosed = false
         window.delegate = self

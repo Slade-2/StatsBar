@@ -24,7 +24,9 @@ struct SettingsView: View {
         } detail: {
             ScrollView {
                 content
-                    .padding(22)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 12)
+                    .padding(.bottom, 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
