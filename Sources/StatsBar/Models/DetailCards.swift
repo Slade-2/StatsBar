@@ -115,13 +115,21 @@ struct CardPreferences<Card: DetailCard>: Codable, Equatable {
         entries[index].visible = visible
     }
 
-    mutating func move(_ card: Card, by offset: Int) {
-        guard let index = entries.firstIndex(where: { $0.id == card.id }) else {
+    /// Applies the order of the currently visible cards (as shown in the
+    /// popup preview); hidden cards keep the slots they occupy in the entry
+    /// list.
+    mutating func applyVisibleOrder(_ visibleOrder: [Card]) {
+        let visibleIDs = Set(visibleOrder.map(\.rawValue))
+        guard visibleIDs.count == visibleCount,
+              visibleIDs == Set(entries.filter(\.visible).map { $0.id }) else {
             return
         }
-        let target = index + offset
-        guard entries.indices.contains(target) else { return }
-        entries.swapAt(index, target)
+
+        var iterator = visibleOrder.makeIterator()
+        for index in entries.indices where entries[index].visible {
+            guard let next = iterator.next() else { return }
+            entries[index].id = next.id
+        }
     }
 
     /// Drops unknown ids, appends new cards and guarantees one visible card.

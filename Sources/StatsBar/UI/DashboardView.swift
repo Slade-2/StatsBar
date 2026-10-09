@@ -138,30 +138,14 @@ struct DashboardView: View {
                 )
             )
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 DashboardValueText(value: primary.value, unit: primary.unit)
-                VStack(alignment: .leading, spacing: 8) {
-                    DashboardDetailRow(
-                        label: "温度",
-                        value: ByteFormatting.temperature(
-                            monitor.metrics.sensors?.temperatureCelsius
-                        )
+                DashboardDetailRow(
+                    label: "温度",
+                    value: ByteFormatting.temperature(
+                        monitor.metrics.sensors?.temperatureCelsius
                     )
-                    DashboardDetailRow(
-                        label: "P 集群频率",
-                        value: ByteFormatting.frequency(
-                            monitor.metrics.cpuPClusterFrequencyMHz
-                        )
-                    )
-                    DashboardDetailRow(
-                        label: "User",
-                        value: cpu.map { ByteFormatting.percentage($0.user) } ?? "--"
-                    )
-                    DashboardDetailRow(
-                        label: "System",
-                        value: cpu.map { ByteFormatting.percentage($0.system) } ?? "--"
-                    )
-                }
+                )
             }
         }
     }
@@ -187,9 +171,9 @@ struct DashboardView: View {
                 )
             )
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 DashboardValueText(value: primary.value, unit: primary.unit)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     DashboardDetailRow(
                         label: "温度",
                         value: ByteFormatting.temperature(gpu?.temperatureCelsius)
@@ -224,13 +208,13 @@ struct DashboardView: View {
                 )
             )
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 DashboardValueText(
                     value: primary.value,
                     unit: primary.unit,
                     color: memory == nil ? .primary : pressureBand.color
                 )
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     DashboardDetailRow(
                         label: "可用",
                         value: memory.map {
@@ -269,9 +253,9 @@ struct DashboardView: View {
                 )
             )
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 DashboardValueText(value: primary.value, unit: primary.unit)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     DashboardDetailRow(
                         label: "可用容量",
                         value: disk.map {
@@ -332,7 +316,7 @@ struct DashboardView: View {
         title: String,
         value: (value: String, unit: String)
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -397,7 +381,7 @@ private enum DashboardTheme {
 /// size and only the column count changes.
 private enum DashboardLayout {
     static let cardWidth: CGFloat = 290
-    static let cardHeight: CGFloat = 300
+    static let cardHeight: CGFloat = 200
     static let spacing: CGFloat = 16
 }
 
@@ -429,18 +413,17 @@ private struct DashboardMetricCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             header
             content
-            Spacer(minLength: 10)
             DashboardSparklineView(configuration: sparkline)
-                .frame(height: 90)
+                .frame(maxWidth: .infinity, maxHeight: 60)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(14)
+        .padding(12)
         .frame(
-            minWidth: DashboardLayout.cardWidth,
-            maxWidth: DashboardLayout.cardWidth,
-            minHeight: DashboardLayout.cardHeight,
+            width: DashboardLayout.cardWidth,
+            height: DashboardLayout.cardHeight,
             alignment: .topLeading
         )
         .dashboardCardBackground(accent: accent)
@@ -479,13 +462,13 @@ private struct DashboardValueText: View {
 
     private var headline: Text {
         var text = Text(value)
-            .font(.system(size: 40, weight: .bold).monospacedDigit())
+            .font(.system(size: 30, weight: .bold).monospacedDigit())
             .foregroundStyle(color)
 
         if !unit.isEmpty {
             text = text
                 + Text(" " + unit)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.secondary)
         }
 
@@ -500,12 +483,12 @@ private struct DashboardDetailRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }

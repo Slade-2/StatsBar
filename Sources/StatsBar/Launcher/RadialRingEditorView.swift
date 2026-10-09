@@ -45,12 +45,6 @@ struct RadialRingEditorView: View {
         )
     }
 
-    /// Items and the trailing "+" slot share the circle, so every slice angle
-    /// is computed against the slot count to match the real launcher layout.
-    private var slotTotal: Int {
-        min(items.count + 1, RadialLauncherSettings.maxItemCount)
-    }
-
     private var showsAddSlice: Bool {
         items.count < RadialLauncherSettings.maxItemCount
     }
@@ -113,12 +107,12 @@ struct RadialRingEditorView: View {
                 .frame(width: outerRadius * 2, height: outerRadius * 2)
                 .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                sliceView(for: item, index: index, total: slotTotal)
+                sliceView(for: item, index: index, total: items.count)
             }
             if items.isEmpty {
                 emptyRing
             } else if showsAddSlice {
-                addSlice
+                addBadge
             }
             centerPreview
                 .frame(width: innerRadius * 2, height: innerRadius * 2)
@@ -202,57 +196,49 @@ struct RadialRingEditorView: View {
         }
     }
 
-    private var addSlice: some View {
-        let index = items.count
-        let math = RadialLauncherMath.getSliceMath(index: index, total: slotTotal)
+    /// The "+" affordance is an independent overlay: item slices always use
+    /// the real launcher's per-item angles, so the badge is drawn on the ring
+    /// boundary right after the last item instead of taking a slice slot.
+    private var addBadge: some View {
+        let sliceAngle = 360.0 / Double(items.count)
+        let boundaryAngle = -90.0 + (Double(items.count) - 0.5) * sliceAngle
+        let radians = boundaryAngle * .pi / 180
+        let midRadius = (innerRadius + outerRadius) / 2
 
-        return PieSliceShape(
-            startDegrees: math.start,
-            endDegrees: math.end,
-            innerRadius: innerRadius,
-            outerRadius: outerRadius
-        )
-        .fill(Color.white.opacity(0.03))
-        .overlay(
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-            .stroke(
-                Color.secondary.opacity(0.7),
-                style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
-            )
-        )
-        .overlay {
-            ZStack {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .position(
-                        x: previewSize / 2
-                            + cos(math.mid * .pi / 180) * (innerRadius + outerRadius) / 2,
-                        y: previewSize / 2
-                            + sin(math.mid * .pi / 180) * (innerRadius + outerRadius) / 2
-                    )
-            }
-        }
-        .contentShape(
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-        )
-        .onTapGesture {
+        return Button {
             isShowingAddMenu = true
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(0.55))
+                Circle()
+                    .stroke(
+                        Color.secondary.opacity(0.8),
+                        style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                    )
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: addBadgeSize, height: addBadgeSize)
         }
+        .buttonStyle(.plain)
+        .position(
+            x: previewSize / 2 + cos(radians) * midRadius,
+            y: previewSize / 2 + sin(radians) * midRadius
+        )
         .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
             addMenuContent
         }
         .help("添加应用或网页")
+    }
+
+    /// Keeps the badge clear of the neighbouring 42pt icons; the gap between
+    /// icon edges shrinks as the item count grows.
+    private var addBadgeSize: CGFloat {
+        let midRadius = (innerRadius + outerRadius) / 2
+        let iconSpacing = 2 * midRadius * sin(.pi / Double(items.count))
+        return min(40, max(26, iconSpacing - 44))
     }
 
     /// Dashed full ring shown while no items are pinned; the whole annulus is
@@ -384,7 +370,7 @@ struct RadialRingEditorView: View {
             in: CGSize(width: previewSize, height: previewSize),
             innerRadius: innerRadius,
             outerRadius: outerRadius,
-            total: slotTotal
+            total: items.count
         )
     }
 
@@ -497,7 +483,7 @@ struct RadialRingEditorView: View {
             in: CGSize(width: previewSize, height: previewSize),
             innerRadius: innerRadius,
             outerRadius: outerRadius,
-            total: slotTotal
+            total: items.count
         ), items.indices.contains(index) else {
             hoveredItemID = nil
             return

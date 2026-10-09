@@ -244,3 +244,36 @@
 - 用户确认后将 `codex/dashboard` 以 `--no-ff` 合并到 `main`，merge commit `af29216`，并推送到 `origin/main`。
 - 代码文件全部自动合并；仅 `agent.md` 冲突，按分支版本解决（主分支的精简版内容 + 分支新增的第 9–13 节记录，纯追加，无内容丢失）。
 - 分支 `codex/dashboard` 保留（本地与远端均存在），便于后续继续迭代。
+
+### 14. 合并修复与优化：Favicon 限额、圆环口径、仪表盘卡片与设置页预览（2026-10-09，codex/polish）
+
+### 改了什么
+
+- Favicon 下载加三层限额：`fetchData` 改 `URLSession.bytes` 流式读取，先看 Content-Length（超 2MB 直接拒绝）再逐字节累计（同样超 2MB 中止并丢弃）；`pngData(from:)` 解码前用 ImageIO `CGImageSource` 校验像素尺寸（单边 ≤4096 且总像素 ≤16,777,216，属性读不到也丢弃）；所有超限与失败一样静默回退默认图标。
+- 圆环编辑器扇形口径与真实启动器统一：`sliceView`、hover、拖动 index 一律按 `items.count` 计算（不再用 `min(条目数+1,12)`）；"+" 槽不再计入格数，改为独立的虚线圆形徽标，画在最后一个条目结束的边界角度 `-90 + (n-0.5)·360/n` 的扇环中线上，尺寸 26–40pt 随条目数自适应（避免遮挡图标）；0 条目空环状态不变。
+- 仪表盘 CPU 卡副指标只保留"温度"（删除 P 集群频率 / User / System）；五张指标卡固定尺寸 290×300 → 290×200；卡内收紧：大数值 40→30pt、单位 15→13pt、副指标 12→11pt、副指标行距 8→4、内边距 14→12，sparkline 放进"填满剩余空间、上限 60pt、底部对齐"的容器（实测帧高 60pt、距卡底 11.5pt）；10 分钟窗口与 hover tooltip 保留。
+- 设置侧边栏改分组结构：顶部独立"仪表盘"，"硬件"分组（CPU和GPU / 内存 / 硬盘 / 网络），"功能"分组（径向菜单 / 通用）；原"CPU"改名"CPU和GPU"（页内标题同步）；侧边栏抽成 `SettingsSidebarView`，分组常量在 `SettingsSection.hardwareSections/featureSections`。
+- 四个硬件设置页改左右两区：左区卡片列表只留可见性开关（删除 ↑↓ 按钮），右区 420pt 宽的弹窗预览（复用真实卡片视图与实时指标；关掉的卡片同步消失；历史曲线卡跟随全局时间范围；进程类卡片只读缓存，不触发进程/nettop 采样）；预览内按住卡片上下拖动、越过相邻卡中线即实时换位，松手写入同一份 `CardPreferences`。设置窗口最小宽度 760→920 以容纳两区（默认 1160×760 不变）。
+
+### 怎么实现的
+
+- 弹窗卡片内容抽成 `MetricDetailCardContent`（按 metric + cardID 渲染真实卡片，历史曲线由 `showsHistoryCharts` 门控）与 `MetricDetailEmptyCard`；`MetricDetailView` 只保留卡片栈 + footer，设置页预览复用同一视图 → 弹窗与预览天然一致；`MetricDetailView` 不再需要单独注入 `historyStore`（用 `monitor.historyStore`）。
+- 新增 `DetailCardPreviewPane<Card, Content>`：每张卡用 `GeometryReader` + `onChange` 把帧记录到命名坐标空间；`DetailCardOrdering.targetIndex`（纯函数）按"指针越过相邻卡中线"算目标 index，`withAnimation` 单次移动；松手 `CardPreferences.applyVisibleOrder(_:)` 只按序重填可见卡，隐藏卡保留原槽位。
+- `CardPreferences.move(_:by:)` 随 ↑↓ 按钮一起删除（本次改动后不再有调用点）。
+
+### 遇到的问题
+
+- macOS 只有 127.0.0.1 可用（127.0.0.2 不可达），favicon 探针改为"同一 host 不同端口 + 每次先删缓存文件"区分用例。
+- 泛型上下文里 `Card.ID` 不能与 `Set<String>` 互相推断（`map(\.id)` 编译失败），统一改用 `DetailCard.rawValue`（约束 `RawValue == String`）。
+- 设置侧边栏（List + vibrancy）在 `cacheDisplay`、`CGWindowListCreateImage`、`ImageRenderer` 三条离屏路径下都拿不到文字（本机 `screencapture` 无录屏权限）；改为读真实窗口里 `SwiftUIOutlineListView` 的行结构：9 行 = 仪表盘(32pt) + 页眉(19pt) + 4×32pt + 页眉(19pt) + 2×32pt，配合 `SettingsSection` 元数据（仪表盘 / [CPU和GPU, 内存, 硬盘, 网络] / [径向菜单, 通用]）核对分组与改名。
+- 离屏只能看静态帧，拖动/悬停手感无法点验；为了让换位规则可测，把"越过中线换位"抽成 `DetailCardOrdering` 纯函数单独验证。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过、0 warning；`nm` 确认 release 二进制含 `SettingsSidebarView`/`DetailCardPreviewPane`/`MetricDetailCardContent` 等新符号（非陈构建）；`scripts/build-app.sh release` + `codesign --verify --deep --strict` 通过。
+- Favicon 探针（本地 Python HTTP 服务 + 临时 DevProbe，已删除）：32×32 正常图标 PASS；Content-Length 3MB PASS（拒绝且不写缓存）；chunked 3MB（无 Content-Length）PASS；5000×5000 像素炸弹 PASS；对照 chunked 小图标与 1024×1024 大图标 PASS（证明拒绝来自大小/像素上限，不是分块处理或解码失败）。
+- 圆环探针（离屏渲染 + 像素测量）：3 / 4 / 11 条目下编辑器与真实启动器的图标角度逐项一致（4 条目为 -90/0/90/180，误差 ≤0.08°；图标 42×42pt、半径 127.5pt）；"+" 徽标实测角度 4 条目 225.1°、3 条目 210.0°、11 条目 254.3°，均等于"最后一个条目之后的边界"。
+- 仪表盘探针：内容宽 700 / 946 / 1400 下卡片高度实测 201pt（200 + 描边）、列数 2/3/4、行内左对齐无错位；临时描边钩子测得五张卡 sparkline 帧高均 61pt（60 + 描边）、距卡底 11.5pt、贴底；CPU 卡只剩"温度"一行。
+- 设置探针：7 个分区各抓一帧（浅色外观看结构：左右两区、左列表行数与开关、无 ↑↓）；预览面板与真实弹窗（深色 ImageRenderer）在"隐藏核心使用率"与"拖动 ring→第 2 位"两种状态下逐卡对比，顺序完全一致；拖动后 `entries` = [cpuHistory, ring, gpuHistory, cores(隐藏), topProcesses]，隐藏卡槽位不变。
+- 运行检查：`open build/StatsBar.app` 40s，%CPU 1.8/0.9/0.8/0.4、RSS ≈61.0MB；同口径 main 基线（`git archive` 到 /tmp 打包后同法启动）1.6/1.5/0.9/0.8、RSS ≈60.5MB；两者均无子进程、`pgrep -x nettop` 为 0。
+- 残留风险：预览拖动的真机手感（跟手度、让位动画、长列表需先滚动再拖）需实机点验；侧边栏文字在离屏截图里不可见（vibrancy），只能按行结构与元数据核对；favicon 未覆盖"Content-Length 谎报偏小"的对抗用例（流式上限已兜底）。
