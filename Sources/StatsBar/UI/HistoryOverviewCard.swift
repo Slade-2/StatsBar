@@ -431,7 +431,7 @@ struct HistoryOverviewCard: View {
                 .flatMap(\.points)
                 .map(\.value)
                 .max() ?? 0
-            return Self.niceUpperBound(
+            return HistorySeriesLoader.niceUpperBound(
                 max(maximum * 1.2, 1_024)
             )
         }
@@ -449,22 +449,16 @@ struct HistoryOverviewCard: View {
                 color: currentColor,
                 formatter: item.formatter,
                 showsDot: item.showsDot,
-                points: Self.downsample(item.points, maximumPoints: maximumPoints)
+                points: HistorySeriesLoader.downsample(
+                    item.points,
+                    maximumPoints: maximumPoints
+                )
             )
         }
     }
 
     private var hasChartData: Bool {
         renderedSeries.contains { !$0.points.isEmpty }
-    }
-
-    private var gapThreshold: TimeInterval {
-        switch timeRange {
-        case .tenMinutes, .oneHour:
-            return 10
-        case .sixHours, .twentyFourHours:
-            return 150
-        }
     }
 
     private var descriptors: [HistorySeriesDescriptor] {
@@ -545,82 +539,20 @@ struct HistoryOverviewCard: View {
 
     private func loadHistory(for range: HistoryTimeRange) {
         hoveredState = nil
-        series = descriptors.map { descriptor in
-            let points = historyStore.fetch(
-                metric: descriptor.metric,
-                timeRange: range
-            ).map {
-                HistoryChartPoint(
-                    timestamp: Date(timeIntervalSince1970: TimeInterval($0.ts)),
-                    value: $0.value,
-                    segment: 0
-                )
-            }
-
-            return HistoryChartSeries(
-                metric: descriptor.metric,
-                title: descriptor.title,
-                color: descriptor.color,
-                formatter: descriptor.formatter,
-                showsDot: descriptor.showsDot,
-                points: Self.assignSegments(
-                    to: points,
-                    gapThreshold: gapThreshold
-                )
-            )
-        }
+        series = HistorySeriesLoader.load(
+            descriptors: descriptors,
+            historyStore: historyStore,
+            timeRange: range
+        )
     }
 
     private func appendLiveSample(for range: HistoryTimeRange) {
-        let timestamp = Int64(metrics.sampledAt.timeIntervalSince1970)
-        let cutoff = range.startDate(from: metrics.sampledAt)
-        let storedLimit = series.count > 1 ? 2_000 : 4_000
-        var updatedSeries = series
-
-        for descriptor in descriptors {
-            guard let index = updatedSeries.firstIndex(where: {
-                $0.metric == descriptor.metric
-            }) else {
-                continue
-            }
-
-            var points = updatedSeries[index].points
-            points.removeAll { $0.timestamp < cutoff }
-
-            if let currentValue = descriptor.currentValue {
-                let point = HistoryChartPoint(
-                    timestamp: Date(timeIntervalSince1970: TimeInterval(timestamp)),
-                    value: currentValue,
-                    segment: 0
-                )
-
-                if let lastIndex = points.indices.last,
-                   points[lastIndex].timestamp == point.timestamp {
-                    points[lastIndex] = point
-                } else if let lastTimestamp = points.last?.timestamp,
-                          lastTimestamp < point.timestamp {
-                    points.append(point)
-                } else {
-                    points.removeAll { $0.timestamp == point.timestamp }
-                    points.append(point)
-                    points.sort { $0.timestamp < $1.timestamp }
-                }
-            }
-
-            points = Self.assignSegments(
-                to: points,
-                gapThreshold: gapThreshold
-            )
-            if points.count > storedLimit {
-                points = Self.downsample(
-                    points,
-                    maximumPoints: max(storedLimit / 2, 1)
-                )
-            }
-            updatedSeries[index].points = points
-        }
-
-        series = updatedSeries
+        series = HistorySeriesLoader.appendLiveSample(
+            to: series,
+            descriptors: descriptors,
+            metrics: metrics,
+            timeRange: range
+        )
     }
 
     private func nearestHoverState(to targetDate: Date) -> HistoryHoverState? {
@@ -692,42 +624,13 @@ struct HistoryOverviewCard: View {
 
     private func updatePressureBand() {
         guard metric == .memory,
-              let pressure = metrics.memory?.pressure else {
+              let memory = metrics.memory else {
             return
         }
-
-        if let kernelLevel = metrics.memory?.kernelPressureLevel {
-            switch kernelLevel {
-            case .critical:
-                pressureBand = .critical
-                return
-            case .warning:
-                pressureBand = .warning
-                return
-            case .normal:
-                break
-            }
-        }
-
-        let percentage = pressure * 100
-        switch pressureBand {
-        case .critical:
-            if percentage < 77 {
-                pressureBand = percentage >= 60 ? .warning : .normal
-            }
-        case .warning:
-            if percentage >= 80 {
-                pressureBand = .critical
-            } else if percentage < 57 {
-                pressureBand = .normal
-            }
-        case .normal:
-            if percentage >= 80 {
-                pressureBand = .critical
-            } else if percentage >= 60 {
-                pressureBand = .warning
-            }
-        }
+        pressureBand.update(
+            pressure: memory.pressure,
+            kernelLevel: memory.kernelPressureLevel
+        )
     }
 
     private func percentage(_ value: Double?) -> String {
@@ -736,123 +639,6 @@ struct HistoryOverviewCard: View {
 
     private func rate(_ value: Double?) -> String {
         value.map(ByteFormatting.rate) ?? "--"
-    }
-
-    private static func niceUpperBound(_ value: Double) -> Double {
-        guard value > 0, value.isFinite else { return 1 }
-
-        let exponent = floor(log10(value))
-        let magnitude = pow(10, exponent)
-        let fraction = value / magnitude
-        let rounded: Double
-
-        if fraction <= 1 {
-            rounded = 1
-        } else if fraction <= 2 {
-            rounded = 2
-        } else if fraction <= 5 {
-            rounded = 5
-        } else {
-            rounded = 10
-        }
-
-        return rounded * magnitude
-    }
-
-    private static func assignSegments(
-        to points: [HistoryChartPoint],
-        gapThreshold: TimeInterval
-    ) -> [HistoryChartPoint] {
-        guard !points.isEmpty else { return [] }
-
-        var result: [HistoryChartPoint] = []
-        result.reserveCapacity(points.count)
-        var segment = 0
-        var previousTimestamp: Date?
-
-        for point in points {
-            if let previousTimestamp,
-               point.timestamp.timeIntervalSince(previousTimestamp) > gapThreshold {
-                segment += 1
-            }
-            result.append(
-                HistoryChartPoint(
-                    timestamp: point.timestamp,
-                    value: point.value,
-                    segment: segment
-                )
-            )
-            previousTimestamp = point.timestamp
-        }
-
-        return result
-    }
-
-    private static func downsample(
-        _ points: [HistoryChartPoint],
-        maximumPoints: Int
-    ) -> [HistoryChartPoint] {
-        guard maximumPoints >= 3,
-              points.count > maximumPoints,
-              let first = points.first,
-              let last = points.last else {
-            return points
-        }
-
-        var sampled = [first]
-        let bucketSize = Double(points.count - 2) / Double(maximumPoints - 2)
-        let baseX = first.timestamp.timeIntervalSince1970
-        var previousIndex = 0
-
-        for index in 0..<(maximumPoints - 2) {
-            let averageStart = Int(floor(Double(index + 1) * bucketSize)) + 1
-            let averageEnd = min(
-                Int(floor(Double(index + 2) * bucketSize)) + 1,
-                points.count
-            )
-
-            var averageX = 0.0
-            var averageY = 0.0
-            let averageCount = max(averageEnd - averageStart, 1)
-            for averageIndex in averageStart..<averageEnd {
-                averageX += points[averageIndex].timestamp.timeIntervalSince1970 - baseX
-                averageY += points[averageIndex].value
-            }
-            averageX /= Double(averageCount)
-            averageY /= Double(averageCount)
-
-            let rangeStart = Int(floor(Double(index) * bucketSize)) + 1
-            let rangeEnd = min(
-                Int(floor(Double(index + 1) * bucketSize)) + 1,
-                points.count - 1
-            )
-            guard rangeStart < rangeEnd else { continue }
-
-            let anchor = points[previousIndex]
-            let anchorX = anchor.timestamp.timeIntervalSince1970 - baseX
-            var maximumArea = -Double.infinity
-            var selectedIndex = rangeStart
-
-            for candidateIndex in rangeStart..<rangeEnd {
-                let candidate = points[candidateIndex]
-                let candidateX = candidate.timestamp.timeIntervalSince1970 - baseX
-                let area = abs(
-                    (anchorX - averageX) * (candidate.value - anchor.value)
-                        - (anchorX - candidateX) * (averageY - anchor.value)
-                )
-
-                if area > maximumArea {
-                    maximumArea = area
-                    selectedIndex = candidateIndex
-                }
-            }
-
-            sampled.append(points[selectedIndex])
-            previousIndex = selectedIndex
-        }
-
-        sampled.append(last)
-        return sampled
     }
 
     private static let tooltipWidth: CGFloat = 172
@@ -879,50 +665,6 @@ struct HistoryOverviewCard: View {
     }()
 }
 
-private enum HistoryValueFormatter {
-    case percentage
-    case rate
-
-    func string(from value: Double) -> String {
-        switch self {
-        case .percentage:
-            return ByteFormatting.percentageDecimal(value / 100)
-        case .rate:
-            return ByteFormatting.rate(value)
-        }
-    }
-}
-
-private struct HistorySeriesDescriptor {
-    let metric: HistoryMetric
-    let title: String
-    let color: Color
-    let formatter: HistoryValueFormatter
-    let showsDot: Bool
-    let currentValue: Double?
-}
-
-private struct HistoryChartSeries: Identifiable {
-    let metric: HistoryMetric
-    let title: String
-    let color: Color
-    let formatter: HistoryValueFormatter
-    let showsDot: Bool
-    var points: [HistoryChartPoint]
-
-    var id: HistoryMetric { metric }
-}
-
-private struct HistoryChartPoint: Identifiable {
-    let timestamp: Date
-    let value: Double
-    let segment: Int
-
-    var id: Int64 {
-        Int64(timestamp.timeIntervalSince1970)
-    }
-}
-
 private struct HistoryHoverState {
     let timestamp: Date
     let values: [HistoryHoverValue]
@@ -938,21 +680,4 @@ private struct HistoryHoverValue: Identifiable {
     let showsDot: Bool
 
     var id: HistoryMetric { metric }
-}
-
-private enum MemoryPressureBand {
-    case normal
-    case warning
-    case critical
-
-    var color: Color {
-        switch self {
-        case .normal:
-            return .green
-        case .warning:
-            return .orange
-        case .critical:
-            return .red
-        }
-    }
 }

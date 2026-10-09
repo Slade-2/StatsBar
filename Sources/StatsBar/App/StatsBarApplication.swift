@@ -25,7 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settingsWindowController = SettingsWindowController(store: settingsStore)
+        settingsWindowController = SettingsWindowController(
+            store: settingsStore,
+            monitor: monitor
+        )
         statusItemController = StatusItemController(
             monitor: monitor,
             settingsStore: settingsStore,
