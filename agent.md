@@ -304,3 +304,10 @@
 - 菜单探针：顶层 [StatsBar, 编辑, 窗口]；编辑项 keyEquivalent/action 为 z/z+shift/x/c/v/a → undo:/redo:/cut:/copy:/paste:/selectAll:，target 全为 nil；chain 解析与行为派发 PASS；`mainMenu.performKeyEquivalent(⌘V)` 返回 true（按键能匹配到菜单项）。
 - 运行：与 main 基线交替 A/B 三轮，idle CPU 基线 0.9/1.4/1.0% vs 本次 1.1/0.9/1.4%，physical footprint 基线 21.7/60.8/21.9MB vs 本次 23.2/23.1/23.1MB，持平；无子进程、`pgrep -x nettop` 为 0。
 - 残留风险：⌘V/⌘C/⌘X/⌘A/⌘Z 的真机按键派发需在真实桌面会话确认（本机无法激活应用）；设置窗口打开期间菜单栏出现属预期行为。
+
+## 合并回 main（2026-10-09，codex/polish）
+
+- 用户确认后把 `codex/polish` 以 `--no-ff` 合并到 `main`，merge commit `def73a1`（合并 6 项优化 + 两项修复），并推送到 `origin/main`。
+- 本次 `agent.md` 自动合并成功（main 侧与分支侧均为追加，无冲突，第 1–13 节 + 第 14–15 节完整保留）。
+- 合并后在 main 上重新 `swift package clean` + `swift build` / `swift build -c release`（均 0 warning）、`scripts/build-app.sh release` + `codesign --verify --deep --strict` 全部通过。
+- 分支 `codex/polish` 保留（本地与远端均存在），便于后续继续迭代。
