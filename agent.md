@@ -342,3 +342,9 @@
 - 开机自启（`open` 启动 .app）：register 后 `SMAppService.mainApp.status == .enabled`，`sfltool dumpbtm` 该条目 `Disposition: [enabled, allowed, notified]`（Generation 1，Identifier `2.com.example.StatsBar`）；unregister 后 status 回 `.notRegistered`、BTM 条目变 `[disabled, ...]`（Generation 2）；注册后退出应用、重启进程读到初始 `enabled=true`，与系统状态一致。验证过程最后已 unregister，未留登录项。
 - 常驻开销 A/B（`open` 启动、每轮 5 次采样）：新构建 CPU 2.7–5.9%、footprint 23.6–24.0MB；main 基线 CPU 3.0–15.1%、footprint 24–127MB（两轮波动大，为环境噪声）；两者均无子进程、`pgrep -x nettop` 为 0，未开进程/nettop 采样。
 - 残留风险：设置窗口打开时「开机自启开关在系统设置登录项中的可见/消失」与 Dock/⌘Tab 一样属 GUI 行为，本机无法脚本化截图系统设置，只能以 SMAppService.status + BTM 记录 flags 佐证，建议实机点验一次；「打开下载页 / 打开仓库」按钮只验证了 URL 与状态推导，未真实点击；CPU 对比受本机后台负载影响（main 基线自身波动到 15%），未做逐帧对比。
+
+## 合并回 main（2026-10-09，codex/settings-regroup）
+
+- 用户确认后把 `codex/settings-regroup` 以 `--no-ff` 合并到 `main`，merge commit `17bc01d`，并推送到 `origin/main`。
+- 合并后按惯例删除分支：`codex/settings-regroup` 本地删除（该分支从未推送，远端不存在，无需删远端）。
+- 合并后在 main 上重新 `swift package clean` + `swift build` / `swift build -c release`（均 0 warning）、`scripts/build-app.sh release` + `codesign --verify --deep --strict` 全部通过。
