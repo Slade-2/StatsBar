@@ -209,3 +209,32 @@
 - 离屏渲染三档（内容宽 700 / 920 / 1400）与像素测量：卡片固定 291×301pt、列数 2/3/4、行尾留白自然，主题色/sparkline/网络双速率均正常。
 - 运行检查：新构建直跑 40s，`%CPU` ≈ 1.3、无子进程、`pgrep -x nettop` 为 0。
 - 残留风险：hover 手感仍需实机点验；内容宽 < 620pt 时每行只放 1 张卡（卡片不压缩，属预期行为）。
+
+### 13. 设置窗口通顶透明外观 + 打开时显示 Dock 图标（2026-10-09，codex/dashboard）
+
+### 改了什么
+
+- 设置窗口改系统设置 / AlDente 式统一外观：`styleMask` 增加 `.fullSizeContentView`、`titlebarAppearsTransparent = true`、`titleVisibility = .hidden`、`isMovableByWindowBackground = true`；不再有独立标题条与"StatsBar 设置"文字，侧边栏材质通到窗口顶部。
+- 侧边栏顶部不额外加内边距：`fullSizeContentView` 下系统安全区本身给 32pt，加 List 自身内边距后首行距顶 42pt，满足"约 40pt"且交通灯（占 9–23pt）不遮挡条目。
+- 右侧内容区顶部 padding 由 22 改为 12（详情内容从约 44pt 开始），与侧边栏 42pt 顶部留白对齐。
+- 打开设置时 `NSApp.setActivationPolicy(.regular)` 并 activate + `makeKeyAndOrderFront`（Dock 出现图标、⌘Tab 可切回、被盖住可从 Dock 找回）；关窗后（下一轮 runloop）切回 `.accessory`，Dock 图标随之消失；窗口对象复用，重复点"设置…"不会新建窗口。
+
+### 怎么实现的
+
+- 改动集中在 `SettingsWindowController`：`present()` 切 `.regular` 并前置，`windowWillClose` 异步切回 `.accessory`，`makeWindow()` 设置新的 styleMask / 标题栏属性；`SettingsView` 只调整了详情列的内边距。
+- 激活策略 API 返回 `Bool`，统一用 `_ = NSApp.setActivationPolicy(...)` 避免未使用结果告警。
+- 切回 accessory 放在 `DispatchQueue.main.async` 且加 `window?.isVisible != true` 守卫：等窗口真正关闭后再切，且若期间又打开了设置窗口则不切（避免 Dock 图标闪烁/误切）。
+
+### 遇到的问题
+
+- 最初按需求在侧边栏加 40pt `safeAreaInset`，实测首行距顶变成 82pt（系统 32 + 自加 40 + List 10），比要求的"约 40pt"深一倍；去掉自加内边距后为 42pt。
+- 详情列顶部仍用 22pt 内边距时会比侧边栏低 12pt；改成 12pt 后与侧边栏对齐。
+- `windowWillClose` 回调早于窗口真正消失，直接切策略可能造成图标先消失；改为异步 + 可见性守卫。
+
+### 验证
+
+- `swift package clean` 后 `swift build`、`swift build -c release` 全量通过，0 warning；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict` 通过。
+- 临时探针（`DevWindowProbe`，已删除）用打包后的 .app 直跑：激活策略 `accessory → regular → accessory`；`styleMask` 含 `.fullSizeContentView`、`titlebarAppearsTransparent = true`、`titleVisibility = .hidden`、`movableByWindowBackground = true`；侧栏首行距顶 42pt、交通灯 9–23pt；连续 `present()` 两次得到同一窗口实例且 `NSApp.windows.count == 1`。
+- 窗口视图结构：侧栏列无独立 titlebar 背板（背景通顶），详情列顶部 32pt 为 NSScrollPocket/Backdrop（工具区），内容文档从 32pt 起。
+- 运行检查：新构建直跑两轮（25s / 45s），`%CPU` ≈ 0.7–1.3、无子进程、`pgrep -x nettop` 为 0；菜单栏图标与 Popover 相关代码未改动。
+- 残留风险：Dock 图标进出、⌘Tab 切回与窗口拖动需真机肉眼确认（LSUIElement 应用无法脚本化验证 Dock/⌘Tab）；窗口材质模糊在离屏截图中不稳定，未做像素级核对。
