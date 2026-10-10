@@ -512,6 +512,53 @@ final class HistoryStore: ObservableObject {
             "mem_pressure REAL",
             in: "samples_minute"
         )
+        try createTokenSchema()
+    }
+
+    private func createTokenSchema() throws {
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS token_usage_daily (
+                day TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                input INTEGER NOT NULL DEFAULT 0,
+                cached INTEGER NOT NULL DEFAULT 0,
+                output INTEGER NOT NULL DEFAULT 0,
+                reasoning INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, provider, model)
+            );
+            """
+        )
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS token_scan_state (
+                path TEXT PRIMARY KEY,
+                offset INTEGER NOT NULL DEFAULT 0,
+                size INTEGER NOT NULL DEFAULT 0,
+                mtime REAL NOT NULL DEFAULT 0,
+                provider TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                input INTEGER NOT NULL DEFAULT 0,
+                cached INTEGER NOT NULL DEFAULT 0,
+                output INTEGER NOT NULL DEFAULT 0,
+                reasoning INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                events INTEGER NOT NULL DEFAULT 0,
+                has_usage INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL DEFAULT 0
+            );
+            """
+        )
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS token_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+            """
+        )
     }
 
     private func ensureColumn(
@@ -618,4 +665,330 @@ private enum HistoryStoreError: Error {
     case openFailed
     case invalidDatabase
     case sqlite(message: String)
+}
+
+// MARK: - Token usage storage
+
+/// Token tables share the hardware database connection (and therefore its
+/// queue, WAL settings and corruption recovery). Daily aggregates are kept
+/// forever; `token_scan_state` is pruned when a session file disappears.
+extension HistoryStore {
+    func loadTokenScanStates() -> [String: TokenScanStateRecord] {
+        syncDatabaseQueue {
+            guard let database else { return [:] }
+
+            let sql = """
+            SELECT path, offset, size, mtime, provider, model,
+                   input, cached, output, reasoning, total, events, has_usage
+            FROM token_scan_state;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                return [:]
+            }
+            defer { sqlite3_finalize(statement) }
+
+            var states: [String: TokenScanStateRecord] = [:]
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let path = textColumn(statement, 0) else { continue }
+                states[path] = TokenScanStateRecord(
+                    path: path,
+                    offset: sqlite3_column_int64(statement, 1),
+                    size: sqlite3_column_int64(statement, 2),
+                    mtime: sqlite3_column_double(statement, 3),
+                    provider: textColumn(statement, 4) ?? "",
+                    model: textColumn(statement, 5) ?? "",
+                    snapshot: TokenUsageVector(
+                        input: Int(sqlite3_column_int64(statement, 6)),
+                        cached: Int(sqlite3_column_int64(statement, 7)),
+                        output: Int(sqlite3_column_int64(statement, 8)),
+                        reasoning: Int(sqlite3_column_int64(statement, 9)),
+                        total: Int(sqlite3_column_int64(statement, 10))
+                    ),
+                    events: Int(sqlite3_column_int64(statement, 11)),
+                    hasUsage: sqlite3_column_int64(statement, 12) != 0
+                )
+            }
+            return states
+        }
+    }
+
+    /// One scan's writes: daily aggregation + per-file states in a single
+    /// transaction so a crash can never advance an offset without its deltas.
+    func applyTokenScan(
+        deltas: [TokenUsageKey: TokenUsageCounts],
+        updatedStates: [TokenScanStateRecord],
+        removedPaths: [String]
+    ) {
+        guard !deltas.isEmpty || !updatedStates.isEmpty || !removedPaths.isEmpty else {
+            return
+        }
+        syncDatabaseQueue {
+            guard database != nil else { return }
+            do {
+                try performTransaction {
+                    try upsertTokenUsageDeltas(deltas)
+                    try upsertTokenScanStates(updatedStates)
+                    try deleteTokenScanStates(removedPaths)
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
+    private func upsertTokenUsageDeltas(_ deltas: [TokenUsageKey: TokenUsageCounts]) throws {
+        guard !deltas.isEmpty else { return }
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        let sql = """
+        INSERT INTO token_usage_daily
+            (day, provider, model, input, cached, output, reasoning, total)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        ON CONFLICT(day, provider, model) DO UPDATE SET
+            input = input + excluded.input,
+            cached = cached + excluded.cached,
+            output = output + excluded.output,
+            reasoning = reasoning + excluded.reasoning,
+            total = total + excluded.total;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        for (key, counts) in deltas where !counts.isEmpty {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(key.day, at: 1, in: statement)
+            bindText(key.provider.rawValue, at: 2, in: statement)
+            bindText(key.model, at: 3, in: statement)
+            sqlite3_bind_int64(statement, 4, Int64(counts.input))
+            sqlite3_bind_int64(statement, 5, Int64(counts.cached))
+            sqlite3_bind_int64(statement, 6, Int64(counts.output))
+            sqlite3_bind_int64(statement, 7, Int64(counts.reasoning))
+            sqlite3_bind_int64(statement, 8, Int64(counts.total))
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentError()
+            }
+        }
+    }
+
+    /// Clears every token table; the next scan re-reads all logs from scratch.
+    func resetTokenUsage() {
+        syncDatabaseQueue {
+            guard database != nil else { return }
+            do {
+                try performTransaction {
+                    try execute("DELETE FROM token_usage_daily;")
+                    try execute("DELETE FROM token_scan_state;")
+                    try execute("DELETE FROM token_meta;")
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
+    func tokenUsageDailyRows(sinceDay: String) -> [TokenUsageDailyRow] {
+        syncDatabaseQueue {
+            guard let database else { return [] }
+
+            let sql = """
+            SELECT day, provider, model, input, cached, output, reasoning, total
+            FROM token_usage_daily
+            WHERE day >= ?1
+            ORDER BY day;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                return []
+            }
+            defer { sqlite3_finalize(statement) }
+            bindText(sinceDay, at: 1, in: statement)
+
+            var rows: [TokenUsageDailyRow] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let day = textColumn(statement, 0),
+                      let model = textColumn(statement, 2) else {
+                    continue
+                }
+                let provider = textColumn(statement, 1)
+                    .flatMap(TokenProviderGroup.init(rawValue:)) ?? .other
+                rows.append(
+                    TokenUsageDailyRow(
+                        day: day,
+                        provider: provider,
+                        model: model,
+                        counts: TokenUsageCounts(
+                            input: Int(sqlite3_column_int64(statement, 3)),
+                            cached: Int(sqlite3_column_int64(statement, 4)),
+                            output: Int(sqlite3_column_int64(statement, 5)),
+                            reasoning: Int(sqlite3_column_int64(statement, 6)),
+                            total: Int(sqlite3_column_int64(statement, 7))
+                        )
+                    )
+                )
+            }
+            return rows
+        }
+    }
+
+    func tokenScanStats() -> TokenUsageScanStats {
+        syncDatabaseQueue {
+            guard database != nil else { return .empty }
+
+            var stats = TokenUsageScanStats()
+            if let statement = try? prepare(
+                "SELECT COUNT(*), COALESCE(SUM(has_usage), 0), COALESCE(SUM(events), 0) FROM token_scan_state;"
+            ) {
+                defer { sqlite3_finalize(statement) }
+                if sqlite3_step(statement) == SQLITE_ROW {
+                    stats.fileCount = Int(sqlite3_column_int64(statement, 0))
+                    stats.filesWithUsage = Int(sqlite3_column_int64(statement, 1))
+                    stats.parsedEvents = Int(sqlite3_column_int64(statement, 2))
+                }
+            }
+            if let text = tokenMetaValueLocked("last_scan_at") {
+                stats.lastScanAt = ISO8601DateFormatter().date(from: text)
+            }
+            return stats
+        }
+    }
+
+    func setTokenLastScanAt(_ date: Date) {
+        syncDatabaseQueue {
+            guard database != nil else { return }
+            let text = ISO8601DateFormatter().string(from: date)
+            _ = try? execute(
+                "INSERT INTO token_meta (key, value) VALUES ('last_scan_at', '\(text)') "
+                    + "ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+            )
+        }
+    }
+
+    private func upsertTokenScanStates(_ states: [TokenScanStateRecord]) throws {
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        let sql = """
+        INSERT INTO token_scan_state
+            (path, offset, size, mtime, provider, model,
+             input, cached, output, reasoning, total, events, has_usage, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        ON CONFLICT(path) DO UPDATE SET
+            offset = excluded.offset,
+            size = excluded.size,
+            mtime = excluded.mtime,
+            provider = excluded.provider,
+            model = excluded.model,
+            input = excluded.input,
+            cached = excluded.cached,
+            output = excluded.output,
+            reasoning = excluded.reasoning,
+            total = excluded.total,
+            events = excluded.events,
+            has_usage = excluded.has_usage,
+            updated_at = excluded.updated_at;
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        for state in states {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(state.path, at: 1, in: statement)
+            sqlite3_bind_int64(statement, 2, state.offset)
+            sqlite3_bind_int64(statement, 3, state.size)
+            sqlite3_bind_double(statement, 4, state.mtime)
+            bindText(state.provider, at: 5, in: statement)
+            bindText(state.model, at: 6, in: statement)
+            sqlite3_bind_int64(statement, 7, Int64(state.snapshot.input))
+            sqlite3_bind_int64(statement, 8, Int64(state.snapshot.cached))
+            sqlite3_bind_int64(statement, 9, Int64(state.snapshot.output))
+            sqlite3_bind_int64(statement, 10, Int64(state.snapshot.reasoning))
+            sqlite3_bind_int64(statement, 11, Int64(state.snapshot.total))
+            sqlite3_bind_int64(statement, 12, Int64(state.events))
+            sqlite3_bind_int64(statement, 13, state.hasUsage ? 1 : 0)
+            sqlite3_bind_double(statement, 14, Date().timeIntervalSince1970)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentError()
+            }
+        }
+    }
+
+    private func deleteTokenScanStates(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "DELETE FROM token_scan_state WHERE path = ?1;",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        for path in paths {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(path, at: 1, in: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentError()
+            }
+        }
+    }
+
+    private func tokenMetaValueLocked(_ key: String) -> String? {
+        guard let database else { return nil }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT value FROM token_meta WHERE key = ?1;",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+        bindText(key, at: 1, in: statement)
+
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return textColumn(statement, 0)
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer? {
+        guard let database else { throw HistoryStoreError.noDatabase }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw currentError()
+        }
+        return statement
+    }
+
+    private func textColumn(_ statement: OpaquePointer?, _ index: Int32) -> String? {
+        guard let text = sqlite3_column_text(statement, index) else { return nil }
+        return String(cString: text)
+    }
+
+    private func bindText(_ value: String, at index: Int32, in statement: OpaquePointer?) {
+        value.withCString { pointer in
+            _ = sqlite3_bind_text(statement, index, pointer, -1, Self.sqliteTransient)
+        }
+    }
+
+    private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 }

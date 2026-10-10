@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var monitor: SystemMonitor
+    @ObservedObject var tokenUsage: TokenUsageStore
     @State private var selection: SettingsSection? = .dashboard
     @State private var isAddingWebItem = false
     @State private var webItemName = ""
@@ -33,13 +34,19 @@ struct SettingsView: View {
     private var content: some View {
         switch selection ?? .dashboard {
         case .dashboard:
-            DashboardView(monitor: monitor)
+            DashboardView(
+                monitor: monitor,
+                settingsStore: store,
+                tokenUsage: tokenUsage
+            )
         case .hardwareMonitor:
             hardwareMonitorSettings
         case .general:
             GeneralSettingsView()
         case .radial:
             radialLauncherSettings
+        case .tokens:
+            TokenUsageSettingsView(store: store, tokenUsage: tokenUsage)
         case .cpu:
             cpuSettings
         case .memory:
@@ -543,6 +550,7 @@ enum SettingsSection: String, Identifiable {
     case dashboard
     case hardwareMonitor
     case radial
+    case tokens
     case cpu
     case memory
     case disk
@@ -558,7 +566,7 @@ enum SettingsSection: String, Identifiable {
         .disk,
         .network
     ]
-    static let featureSections: [SettingsSection] = [.radial]
+    static let featureSections: [SettingsSection] = [.radial, .tokens]
     static let otherSections: [SettingsSection] = [.general]
 
     var title: String {
@@ -569,6 +577,8 @@ enum SettingsSection: String, Identifiable {
             return "硬件监控设置"
         case .radial:
             return "径向菜单"
+        case .tokens:
+            return "Tokens 用量"
         case .cpu:
             return "CPU和GPU"
         case .memory:
@@ -592,6 +602,8 @@ enum SettingsSection: String, Identifiable {
             return "gearshape"
         case .radial:
             return "circle.hexagongrid"
+        case .tokens:
+            return "chart.bar.xaxis"
         case .cpu:
             return "cpu"
         case .memory:

@@ -1,0 +1,469 @@
+import Foundation
+
+/// Provider bucket used across the Tokens feature. Grouping follows the spec:
+/// `model_provider` wins ("deepseek" / "openai"), then the model-name prefix
+/// fallback (deepseek* / gpt* / o* / codex*), everything else lands in "other"
+/// and stays visible as its own row (counted into every total).
+enum TokenProviderGroup: String, CaseIterable, Codable, Identifiable {
+    case deepseek
+    case gpt
+    case other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .deepseek:
+            return "DeepSeek"
+        case .gpt:
+            return "GPT"
+        case .other:
+            return "其他"
+        }
+    }
+
+    init(provider: String?, model: String?) {
+        let providerText = (provider ?? "").lowercased()
+        if providerText.contains("deepseek") {
+            self = .deepseek
+            return
+        }
+        if providerText.contains("openai") {
+            self = .gpt
+            return
+        }
+
+        let modelText = (model ?? "").lowercased()
+        if modelText.hasPrefix("deepseek") {
+            self = .deepseek
+        } else if modelText.hasPrefix("gpt")
+            || modelText.hasPrefix("o")
+            || modelText.hasPrefix("codex") {
+            self = .gpt
+        } else {
+            self = .other
+        }
+    }
+}
+
+/// Cumulative usage exactly as written to a `token_count` line. Writers differ
+/// in whether `input` includes `cached` — both conventions exist in real logs
+/// and are told apart from the `total` identity when a delta is computed.
+struct TokenUsageVector: Equatable {
+    var input = 0
+    var cached = 0
+    var output = 0
+    var reasoning = 0
+    var total = 0
+
+    static let zero = TokenUsageVector()
+
+    var hasAnyValue: Bool {
+        input != 0 || cached != 0 || output != 0 || reasoning != 0 || total != 0
+    }
+}
+
+/// Stored form (daily table, UI, pricing): `input` is disjoint from `cached`
+/// and `output` contains `reasoning`, mirroring the tokscale accounting so
+/// that `input + cached + output == total` and nothing is double counted.
+struct TokenUsageCounts: Equatable {
+    var input = 0
+    var cached = 0
+    var output = 0
+    var reasoning = 0
+    var total = 0
+
+    static let zero = TokenUsageCounts()
+
+    var isEmpty: Bool {
+        input == 0 && cached == 0 && output == 0 && reasoning == 0 && total == 0
+    }
+
+    static func + (lhs: TokenUsageCounts, rhs: TokenUsageCounts) -> TokenUsageCounts {
+        TokenUsageCounts(
+            input: lhs.input + rhs.input,
+            cached: lhs.cached + rhs.cached,
+            output: lhs.output + rhs.output,
+            reasoning: lhs.reasoning + rhs.reasoning,
+            total: lhs.total + rhs.total
+        )
+    }
+
+    static func += (lhs: inout TokenUsageCounts, rhs: TokenUsageCounts) {
+        lhs = lhs + rhs
+    }
+
+    /// Increment between two cumulative snapshots. A negative total delta means
+    /// the file was reset (or replaced) — the whole current snapshot counts as
+    /// new usage, per spec.
+    static func delta(
+        from current: TokenUsageVector,
+        minus previous: TokenUsageVector?
+    ) -> TokenUsageCounts {
+        guard let previous else {
+            return normalized(
+                input: current.input,
+                cached: current.cached,
+                output: current.output,
+                reasoning: current.reasoning,
+                total: current.total
+            )
+        }
+
+        if current.total < previous.total {
+            return normalized(
+                input: current.input,
+                cached: current.cached,
+                output: current.output,
+                reasoning: current.reasoning,
+                total: current.total
+            )
+        }
+
+        return normalized(
+            input: max(0, current.input - previous.input),
+            cached: max(0, current.cached - previous.cached),
+            output: max(0, current.output - previous.output),
+            reasoning: max(0, current.reasoning - previous.reasoning),
+            total: current.total - previous.total
+        )
+    }
+
+    /// Tells the two field conventions apart with the delta identity:
+    /// OpenAI-style: total == input + output (input includes cache);
+    /// custom providers: total == input + cache + output (input excludes it).
+    private static func normalized(
+        input: Int,
+        cached: Int,
+        output: Int,
+        reasoning: Int,
+        total: Int
+    ) -> TokenUsageCounts {
+        let inputPart: Int
+        if cached > 0 && total == input + output {
+            inputPart = max(0, input - cached)
+        } else if total == input + cached + output {
+            inputPart = input
+        } else {
+            inputPart = cached <= input ? input - cached : input
+        }
+
+        return TokenUsageCounts(
+            input: inputPart,
+            cached: cached,
+            output: output,
+            reasoning: reasoning,
+            total: total > 0 ? total : inputPart + cached + output
+        )
+    }
+}
+
+/// One rate-limit window from `payload.rate_limits` (GPT sessions only).
+struct RateLimitWindow: Codable, Equatable {
+    var usedPercent: Double
+    var windowMinutes: Int?
+    var resetsAt: Date?
+}
+
+/// Latest GPT rate-limit reading, persisted verbatim as a small JSON blob.
+struct RateLimitSnapshot: Codable, Equatable {
+    var primary: RateLimitWindow?
+    var secondary: RateLimitWindow?
+    var capturedAt: Date
+
+    var hasWindow: Bool {
+        primary != nil || secondary != nil
+    }
+}
+
+/// Per-file incremental parse state stored in `token_scan_state`. The snapshot
+/// components keep the raw cumulative values (`TokenUsageVector`).
+struct TokenScanStateRecord: Equatable {
+    var path: String
+    var offset: Int64 = 0
+    var size: Int64 = 0
+    var mtime: TimeInterval = 0
+    var provider = ""
+    var model = ""
+    var snapshot = TokenUsageVector.zero
+    var events = 0
+    var hasUsage = false
+}
+
+struct TokenUsageKey: Hashable {
+    var day: String
+    var provider: TokenProviderGroup
+    var model: String
+}
+
+struct TokenUsageDailyRow {
+    var day: String
+    var provider: TokenProviderGroup
+    var model: String
+    var counts: TokenUsageCounts
+}
+
+struct TokenUsageScanStats: Equatable {
+    var fileCount = 0
+    var filesWithUsage = 0
+    var parsedEvents = 0
+    var lastScanAt: Date?
+
+    static let empty = TokenUsageScanStats()
+}
+
+struct TokenUsageTotals {
+    var counts = TokenUsageCounts.zero
+    var estimatedCost: Double?
+}
+
+/// Aggregated totals for one range (today / last 7 / last 30 days).
+struct TokenRangeSummary {
+    var byGroup: [TokenProviderGroup: TokenUsageTotals] = [:]
+    var total = TokenUsageTotals()
+
+    func totals(for group: TokenProviderGroup) -> TokenUsageTotals {
+        byGroup[group] ?? TokenUsageTotals()
+    }
+}
+
+struct TokenModelUsage: Identifiable {
+    var provider: TokenProviderGroup
+    var model: String
+    var counts: TokenUsageCounts
+    var estimatedCost: Double?
+
+    var id: String { "\(provider.rawValue)|\(model)" }
+}
+
+/// One chart bucket: a local day with its per-group totals.
+struct TokenDayUsage: Identifiable {
+    var day: String
+    var date: Date
+    var totalsByGroup: [TokenProviderGroup: Int]
+
+    var id: String { day }
+
+    func total(for group: TokenProviderGroup) -> Int {
+        totalsByGroup[group] ?? 0
+    }
+
+    var total: Int {
+        totalsByGroup.values.reduce(0, +)
+    }
+}
+
+struct TokenUsageSnapshot {
+    var today = TokenRangeSummary()
+    var last7Days = TokenRangeSummary()
+    var last30Days = TokenRangeSummary()
+    var days14: [TokenDayUsage] = []
+    var days30: [TokenDayUsage] = []
+    var models30: [TokenModelUsage] = []
+    var stats = TokenUsageScanStats.empty
+    var rateLimit: RateLimitSnapshot?
+
+    static let empty = TokenUsageSnapshot()
+
+    static func build(
+        dailyRows: [TokenUsageDailyRow],
+        stats: TokenUsageScanStats,
+        rateLimit: RateLimitSnapshot?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> TokenUsageSnapshot {
+        let todayDay = TokenUsageDay.string(from: now, calendar: calendar)
+        let start7 = TokenUsageDay.string(
+            from: calendar.date(byAdding: .day, value: -6, to: now) ?? now,
+            calendar: calendar
+        )
+        let start30 = TokenUsageDay.string(
+            from: calendar.date(byAdding: .day, value: -29, to: now) ?? now,
+            calendar: calendar
+        )
+
+        var snapshot = TokenUsageSnapshot()
+        snapshot.stats = stats
+        snapshot.rateLimit = rateLimit
+        snapshot.today = summary(rows: dailyRows.filter { $0.day == todayDay })
+        snapshot.last7Days = summary(rows: dailyRows.filter { $0.day >= start7 })
+        snapshot.last30Days = summary(rows: dailyRows.filter { $0.day >= start30 })
+        snapshot.days14 = daySeries(dailyRows: dailyRows, days: 14, now: now, calendar: calendar)
+        snapshot.days30 = daySeries(dailyRows: dailyRows, days: 30, now: now, calendar: calendar)
+        snapshot.models30 = modelRows(rows: dailyRows.filter { $0.day >= start30 })
+        return snapshot
+    }
+
+    private static func summary(rows: [TokenUsageDailyRow]) -> TokenRangeSummary {
+        var result = TokenRangeSummary()
+        for row in rows {
+            var totals = result.byGroup[row.provider] ?? TokenUsageTotals()
+            totals.counts += row.counts
+            if let cost = TokenPricing.estimatedCost(row.counts, model: row.model) {
+                totals.estimatedCost = (totals.estimatedCost ?? 0) + cost
+                result.total.estimatedCost = (result.total.estimatedCost ?? 0) + cost
+            }
+            result.byGroup[row.provider] = totals
+            result.total.counts += row.counts
+        }
+        return result
+    }
+
+    private static func modelRows(rows: [TokenUsageDailyRow]) -> [TokenModelUsage] {
+        var byKey: [String: TokenModelUsage] = [:]
+        for row in rows {
+            let key = "\(row.provider.rawValue)|\(row.model)"
+            var usage = byKey[key] ?? TokenModelUsage(
+                provider: row.provider,
+                model: row.model,
+                counts: .zero,
+                estimatedCost: nil
+            )
+            usage.counts += row.counts
+            if let cost = TokenPricing.estimatedCost(row.counts, model: row.model) {
+                usage.estimatedCost = (usage.estimatedCost ?? 0) + cost
+            }
+            byKey[key] = usage
+        }
+        return byKey.values.sorted {
+            if $0.counts.total != $1.counts.total {
+                return $0.counts.total > $1.counts.total
+            }
+            return $0.model < $1.model
+        }
+    }
+
+    private static func daySeries(
+        dailyRows: [TokenUsageDailyRow],
+        days: Int,
+        now: Date,
+        calendar: Calendar
+    ) -> [TokenDayUsage] {
+        var totalsByDay: [String: [TokenProviderGroup: Int]] = [:]
+        for row in dailyRows {
+            totalsByDay[row.day, default: [:]][row.provider, default: 0] += row.counts.total
+        }
+
+        return (0..<days).reversed().map { offset in
+            let date = calendar.startOfDay(
+                for: calendar.date(byAdding: .day, value: -offset, to: now) ?? now
+            )
+            let day = TokenUsageDay.string(from: date, calendar: calendar)
+            return TokenDayUsage(
+                day: day,
+                date: date,
+                totalsByGroup: totalsByDay[day] ?? [:]
+            )
+        }
+    }
+}
+
+/// Local-day keys ("yyyy-MM-dd", lexicographically ordered). Calendar
+/// components avoid DateFormatter and stay callable from the scan queue.
+enum TokenUsageDay {
+    static func string(from date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            parts.year ?? 0,
+            parts.month ?? 0,
+            parts.day ?? 0
+        )
+    }
+
+    static func date(from day: String, calendar: Calendar = .current) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var components = DateComponents()
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2]
+        return calendar.date(from: components)
+    }
+}
+
+/// Token/cost/date formatting shared by the dashboard card and the settings
+/// page. Called from the main thread only.
+enum TokenFormatting {
+    static func tokens(_ value: Int) -> String {
+        let parts = tokensParts(value)
+        return parts.value + parts.unit
+    }
+
+    static func tokens(_ value: Int64) -> String {
+        tokens(Int(value))
+    }
+
+    static func tokens(_ value: Double) -> String {
+        tokens(Int(value.rounded()))
+    }
+
+    static func tokensParts(_ value: Int) -> (value: String, unit: String) {
+        if value >= 1_000_000_000 {
+            return (String(format: "%.2f", Double(value) / 1_000_000_000), "B")
+        }
+        if value >= 1_000_000 {
+            return (String(format: "%.2f", Double(value) / 1_000_000), "M")
+        }
+        if value >= 1_000 {
+            return (String(format: "%.2f", Double(value) / 1_000), "K")
+        }
+        return ("\(value)", "")
+    }
+
+    /// Estimated API cost in USD; "—" when no priced model contributed.
+    static func cost(_ value: Double?) -> String {
+        guard let value, value > 0 else {
+            return value == 0 ? "$0.00" : "—"
+        }
+        if value < 0.01 {
+            return String(format: "$%.5f", value)
+        }
+        if value < 1 {
+            return String(format: "$%.3f", value)
+        }
+        return String(format: "$%.2f", value)
+    }
+
+    static func usedPercent(_ value: Double) -> String {
+        let clamped = min(max(value, 0), 100)
+        if abs(clamped.rounded() - clamped) < 0.05 {
+            return String(format: "%.0f%%", clamped)
+        }
+        return String(format: "%.1f%%", clamped)
+    }
+
+    /// "5 小时" / "7 天" / "30 分钟"
+    static func windowLabel(minutes: Int?) -> String? {
+        guard let minutes, minutes > 0 else { return nil }
+        if minutes % 1_440 == 0 {
+            return "\(minutes / 1_440) 天"
+        }
+        if minutes % 60 == 0 {
+            return "\(minutes / 60) 小时"
+        }
+        return "\(minutes) 分钟"
+    }
+
+    static func dateTime(_ date: Date) -> String {
+        dateTimeFormatter.string(from: date)
+    }
+
+    static func dayLabel(_ date: Date) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    private static let dateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter
+    }()
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "M/d"
+        return formatter
+    }()
+}

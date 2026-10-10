@@ -239,6 +239,7 @@ struct AppSettings: Codable, Equatable {
     var disk = DiskDetailSettings()
     var network = NetworkDetailSettings()
     var radialLauncher = RadialLauncherSettings()
+    var tokenUsageEnabled = true
 
     init() {}
 
@@ -251,6 +252,7 @@ struct AppSettings: Codable, Equatable {
         case disk
         case network
         case radialLauncher
+        case tokenUsageEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -287,6 +289,10 @@ struct AppSettings: Codable, Equatable {
             RadialLauncherSettings.self,
             forKey: .radialLauncher
         ) ?? RadialLauncherSettings()
+        tokenUsageEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .tokenUsageEnabled
+        ) ?? true
     }
 
     var orderedEnabledMetrics: [MonitorMetric] {
@@ -315,7 +321,7 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var settings: AppSettings
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 4
+    private static let schemaVersion = 5
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
