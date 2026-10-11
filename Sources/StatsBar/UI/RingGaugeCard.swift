@@ -76,11 +76,13 @@ private struct RingGauge: View {
                     .foregroundStyle(.secondary)
                 Text(ByteFormatting.temperature(temperature))
                     .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .animatedNumber(ByteFormatting.temperature(temperature))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(ByteFormatting.frequency(frequencyMHz))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(ByteFormatting.frequency(frequencyMHz))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }

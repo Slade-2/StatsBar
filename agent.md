@@ -237,3 +237,9 @@
 - 继续 codex/pricing-spacing-anim；硬件 MetricDetailView 与设置页真实预览统一从 420 改为 330pt，Tokens 不变。控制器由 preferredContentSize 自动跟随，无另一处 420 尺寸常量。
 - 圆环容器取消 Spacer 两侧额外的 HStack 间距，只保留两环间 28pt；Top10 表头/行同步采用 6pt 列间距、40pt PID、64pt 速率列，保留进程名中间省略。大数字与 sparkline 的共享实现不改。
 - swift build 通过；完整构建与运行布局核对在第三主题交付前统一执行。实现阶段未遇到编译错误。
+
+## 2026-10-11 硬件小修：圆环数字动画
+
+- 源码核对发现环心实际是温度与频率、仪表盘使用普通实时卡；用户明确确认「保留现有布局，仅给温度和频率补数字动画」。因此未新增百分比或改仪表盘结构。
+- RingGauge 两个数字 Text 在字体/颜色之后、布局之前直接调用已有 animatedNumber；CPU/GPU 位置固定、无按数值变化的 id 或条件分支，不重建 Text。无功耗字段；弧线现有动画不改。仪表盘百分比和副指标原本已有同一动画。
+- swift build 通过无 warning；减少动态效果继续使用 ValueAnimations 内置门控，运行观察将在交付前记录。实现阶段未遇到错误。
