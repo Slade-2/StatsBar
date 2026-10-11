@@ -200,3 +200,11 @@
 - main 基线由 git archive origin/main 单独 release 打包，两版本均通过 open .app 启动、无设置/弹窗；预热 10 秒后各测 3×20 秒进程累计 CPU 时间。main 3.448/11.744/5.847%（平均 7.013%），分支 3.249/3.498/4.748%（平均 3.832%）。未观察到 CPU 增长；短时基线波动大，不代表长期统计上完全一致。原始记录在 build/verification/pricing-spacing-anim/idle-*.log。
 - 原生 UI 工具最初成功读取旧版 Tokens 弹窗及截图；关闭设置后 AX 调用报 timeoutReached，SystemUIServer 无可选 app，未能完成状态项操作。因此 12pt 间距截图/数值档位变化、数字/条形/弹出动画观感、减少动态效果系统开关实测、五个弹窗各连续开关 10 次仍待用户测试；不把源码检查当作目测通过。
 - 交付停在 codex/pricing-spacing-anim，三主题各一提交，不推送、不创建 PR、不合并。新构建 app 已运行供本机测试。
+
+## 2026-10-11 跟进修复：共享实时卡
+
+- 继续 codex/pricing-spacing-anim，按换卡 / 数字动画 / 关闭动画追加三个提交，不新建分支、不推送、不合并。
+- 将仪表盘硬件数值、副指标、10 分钟 sparkline/hover、主题色与卡片背景抽到 MetricCards.swift；HardwareMetricCard 为两处共享实现。DashboardMetricCard 宽度可选：仪表盘固定 290，详情与设置预览传 nil 撑满内容宽；高度统一 200。
+- 原历史卡 ID、可见性与排序保留，渲染替换为共享实时卡，设置卡片标题同步为实时指标；旧 HistoryOverviewCard 保留为已有代码，但详情与预览均不再实例化长时段曲线。底部工具条不改。
+- 非曲线卡容器及 CPU/GPU 圆环改用同一 dashboardCardBackground（16pt、填充/描边/顶部渐变）；进程、核心、内存分类功能保留。
+- swift build 通过无 warning；运行布局、hover 与最终 clean/release 验证将在本轮交付前执行。实现阶段未遇到编译错误。

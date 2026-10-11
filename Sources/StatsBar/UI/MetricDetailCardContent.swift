@@ -9,9 +9,9 @@ struct MetricDetailCardContent: View {
 
     let metric: MonitorMetric
     let cardID: String
-    /// History charts are only built while the metric's popover is open (or,
+    /// Live cards and sparklines are only built while the popover is open (or,
     /// in settings, while the matching page is selected).
-    let showsHistoryCharts: Bool
+    let showsLiveCards: Bool
 
     var body: some View {
         switch metric {
@@ -40,12 +40,12 @@ struct MetricDetailCardContent: View {
         case .ring:
             ringGaugeCard
         case .cpuHistory:
-            if showsHistoryCharts {
-                historyOverviewCard(.cpu)
+            if showsLiveCards {
+                liveMetricCard(.cpu)
             }
         case .gpuHistory:
-            if showsHistoryCharts {
-                historyOverviewCard(.gpu)
+            if showsLiveCards {
+                liveMetricCard(.gpu)
             }
         case .cores:
             cpuCoresCard
@@ -58,8 +58,8 @@ struct MetricDetailCardContent: View {
     private func memoryCard(_ card: MemoryDetailCard) -> some View {
         switch card {
         case .history:
-            if showsHistoryCharts {
-                historyOverviewCard(.memory)
+            if showsLiveCards {
+                liveMetricCard(.memory)
             }
         case .breakdown:
             memoryBreakdownCard
@@ -72,8 +72,8 @@ struct MetricDetailCardContent: View {
     private func diskCard(_ card: DiskDetailCard) -> some View {
         switch card {
         case .history:
-            if showsHistoryCharts {
-                historyOverviewCard(.disk)
+            if showsLiveCards {
+                liveMetricCard(.disk)
             }
         case .topProcesses:
             processListCard(.disk)
@@ -84,21 +84,25 @@ struct MetricDetailCardContent: View {
     private func networkCard(_ card: NetworkDetailCard) -> some View {
         switch card {
         case .history:
-            if showsHistoryCharts {
-                historyOverviewCard(.network)
+            if showsLiveCards {
+                liveMetricCard(.network)
             }
         case .topProcesses:
             networkProcessCard
         }
     }
 
-    private func historyOverviewCard(_ metric: HistoryCardMetric) -> some View {
-        HistoryOverviewCard(
-            historyStore: monitor.historyStore,
-            metrics: monitor.metrics,
-            metric: metric,
-            timeRange: settingsStore.settings.historyTimeRange
-        )
+    private func liveMetricCard(_ metric: HistoryCardMetric) -> some View {
+        HardwareMetricCard(monitor: monitor, metric: metric, width: nil)
+    }
+
+    private var accent: Color {
+        switch metric {
+        case .cpu: return DashboardTheme.cpu
+        case .memory: return DashboardTheme.memory
+        case .disk: return DashboardTheme.disk
+        case .network: return DashboardTheme.network
+        }
     }
 
     private var ringGaugeCard: some View {
@@ -114,6 +118,7 @@ struct MetricDetailCardContent: View {
 
     private var cpuCoresCard: some View {
         DetailCardContainer(
+            accent: accent,
             title: "核心使用率",
             systemImage: "cpu",
             summaryLabel: nil,
@@ -145,6 +150,7 @@ struct MetricDetailCardContent: View {
 
     private var memoryBreakdownCard: some View {
         DetailCardContainer(
+            accent: accent,
             title: "内存分类",
             systemImage: "chart.pie",
             summaryLabel: nil,
@@ -186,6 +192,7 @@ struct MetricDetailCardContent: View {
 
     private func processListCard(_ ranking: ProcessRanking) -> some View {
         DetailCardContainer(
+            accent: accent,
             title: ranking.title,
             systemImage: "list.number",
             summaryLabel: nil,
@@ -274,6 +281,7 @@ struct MetricDetailCardContent: View {
 
     private var networkProcessCard: some View {
         DetailCardContainer(
+            accent: accent,
             title: "Top10 网络进程",
             systemImage: "list.number",
             summaryLabel: monitor.networkProcessesAreLive ? nil : "更新中…",
@@ -438,9 +446,11 @@ struct MetricDetailCardContent: View {
 /// with the popover.
 struct MetricDetailEmptyCard: View {
     let metric: MonitorMetric
+    private let accent: Color? = nil
 
     var body: some View {
         DetailCardContainer(
+            accent: accent,
             title: "\(metric.title) 详情",
             systemImage: metric.symbolName,
             summaryLabel: nil,
@@ -455,6 +465,7 @@ struct MetricDetailEmptyCard: View {
 
 /// Shared card chrome of the metric popovers.
 private struct DetailCardContainer<Content: View>: View {
+    let accent: Color?
     let title: String
     let systemImage: String
     let summaryLabel: String?
@@ -462,12 +473,14 @@ private struct DetailCardContainer<Content: View>: View {
     private let content: Content
 
     init(
+        accent: Color?,
         title: String,
         systemImage: String,
         summaryLabel: String?,
         summaryValue: String?,
         @ViewBuilder content: () -> Content
     ) {
+        self.accent = accent
         self.title = title
         self.systemImage = systemImage
         self.summaryLabel = summaryLabel
@@ -497,25 +510,11 @@ private struct DetailCardContainer<Content: View>: View {
         }
         .padding(DetailCardStyle.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color.white.opacity(0.06),
-            in: RoundedRectangle(
-                cornerRadius: DetailCardStyle.cornerRadius,
-                style: .continuous
-            )
-        )
-        .overlay {
-            RoundedRectangle(
-                cornerRadius: DetailCardStyle.cornerRadius,
-                style: .continuous
-            )
-            .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-        }
+        .dashboardCardBackground(accent: accent)
     }
 }
 
 private enum DetailCardStyle {
-    static let cornerRadius: CGFloat = 10
     static let padding: CGFloat = 12
     static let secondaryFont = Font.system(size: 11, weight: .regular)
     static let valueFont = Font.system(size: 13, weight: .semibold).monospacedDigit()

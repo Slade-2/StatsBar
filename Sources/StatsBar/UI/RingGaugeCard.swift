@@ -29,14 +29,7 @@ struct RingGaugeCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity)
-        .background(
-            Color.white.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-        }
+        .dashboardCardBackground(accent: DashboardTheme.cpu)
     }
 }
 
