@@ -6,6 +6,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let store: SettingsStore
     private let monitor: SystemMonitor
     private let tokenUsage: TokenUsageStore
+    private let navigation = SettingsNavigationState()
     private var savedFrame: NSRect?
 
     private static let defaultContentSize = NSSize(width: 1160, height: 760)
@@ -23,7 +24,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func present() {
+    func present(tokenUsagePage: Bool = false) {
+        if tokenUsagePage {
+            navigation.selection = .tokens
+        }
         // The app itself is a menu bar accessory; while the settings window is
         // open it becomes a regular app so the Dock icon and ⌘Tab can bring the
         // window back when it is covered by other windows.
@@ -61,7 +65,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             rootView: SettingsView(
                 store: store,
                 monitor: monitor,
-                tokenUsage: tokenUsage
+                tokenUsage: tokenUsage,
+                navigation: navigation
             )
         )
     }

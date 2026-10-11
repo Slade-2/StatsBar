@@ -36,8 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(
             monitor: monitor,
             settingsStore: settingsStore,
+            tokenUsage: tokenUsageStore,
             openSettings: { [weak self] in
                 self?.settingsWindowController?.present()
+            },
+            openTokenUsageSettings: { [weak self] in
+                self?.settingsWindowController?.present(tokenUsagePage: true)
             }
         )
         radialPanelController = RadialLauncherPanelController(settingsStore: settingsStore)

@@ -13,6 +13,27 @@ final class TokenUsageScanner {
         var newestRateLimit: RateLimitSnapshot?
     }
 
+    private struct SessionAccumulator {
+        var provider: String
+        var model: String
+        var title: String
+        var totalTokens: Int64
+        var firstEventAt: Date
+        var lastEventAt: Date
+
+        func record(id: String) -> TokenSessionRecord {
+            TokenSessionRecord(
+                sessionID: id,
+                provider: provider,
+                model: model,
+                title: title,
+                totalTokens: totalTokens,
+                firstEventAt: firstEventAt,
+                lastEventAt: lastEventAt
+            )
+        }
+    }
+
     private static let readChunkSize = 262_144
     private static let maximumReloadAttempts = 4
 
@@ -51,6 +72,10 @@ final class TokenUsageScanner {
             historyStore.resetTokenUsage()
         }
 
+        if historyStore.tokenSessionsNeedBackfill(), historyStore.tokenSessionsAreEmpty() {
+            backfillTokenSessions(files: discoverFiles())
+        }
+
         let files = discoverFiles()
         let storedStates = historyStore.loadTokenScanStates()
         let presentPaths = Set(files.map(\.path))
@@ -62,6 +87,7 @@ final class TokenUsageScanner {
 
         var deltas: [TokenUsageKey: TokenUsageCounts] = [:]
         var costs: [TokenUsageKey: Double] = [:]
+        var sessions: [String: SessionAccumulator] = [:]
         var updatedStates: [TokenScanStateRecord] = []
         var outcome = Outcome()
 
@@ -71,6 +97,7 @@ final class TokenUsageScanner {
                 previous: states[url.path],
                 deltas: &deltas,
                 costs: &costs,
+                sessions: &sessions,
                 newestRateLimit: &outcome.newestRateLimit
             ) else {
                 continue
@@ -81,9 +108,13 @@ final class TokenUsageScanner {
         historyStore.applyTokenScan(
             deltas: deltas,
             costs: costs,
+            sessionRecords: sessions.map { $0.value.record(id: $0.key) },
             updatedStates: updatedStates,
             removedPaths: removedPaths
         )
+        if storedStates.isEmpty {
+            historyStore.completeTokenSessionBackfill()
+        }
         historyStore.setTokenLastScanAt(Date())
         return outcome
     }
@@ -153,6 +184,7 @@ final class TokenUsageScanner {
         previous: TokenScanStateRecord?,
         deltas: inout [TokenUsageKey: TokenUsageCounts],
         costs: inout [TokenUsageKey: Double],
+        sessions: inout [String: SessionAccumulator],
         newestRateLimit: inout RateLimitSnapshot?
     ) -> TokenScanStateRecord? {
         guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
@@ -185,6 +217,8 @@ final class TokenUsageScanner {
         var framer = JSONLLineFramer()
         var finalSize = size
         var finalMtime = mtime
+        var title: String?
+        let sessionID = url.deletingPathExtension().lastPathComponent
 
         for _ in 0..<Self.maximumReloadAttempts {
             while let chunk = try? handle.read(upToCount: Self.readChunkSize),
@@ -195,6 +229,9 @@ final class TokenUsageScanner {
                         state: &state,
                         deltas: &deltas,
                         costs: &costs,
+                        sessions: &sessions,
+                        sessionID: sessionID,
+                        title: &title,
                         newestRateLimit: &newestRateLimit
                     )
                 }
@@ -224,6 +261,9 @@ final class TokenUsageScanner {
         state: inout TokenScanStateRecord,
         deltas: inout [TokenUsageKey: TokenUsageCounts],
         costs: inout [TokenUsageKey: Double],
+        sessions: inout [String: SessionAccumulator],
+        sessionID: String,
+        title: inout String?,
         newestRateLimit: inout RateLimitSnapshot?
     ) {
         switch CodexLogParser.parse(line: line) {
@@ -235,6 +275,15 @@ final class TokenUsageScanner {
         case .turnContext(let model):
             if let model, !model.isEmpty {
                 state.model = model
+            }
+
+        case .userMessage(let text):
+            if title == nil {
+                title = text
+                if var session = sessions[sessionID], session.title.hasPrefix("会话 ") {
+                    session.title = text
+                    sessions[sessionID] = session
+                }
             }
 
         case .tokenCount(let usage, let rateLimits, let timestamp):
@@ -263,6 +312,23 @@ final class TokenUsageScanner {
                 }
             }
 
+            let eventAt = timestamp ?? Date()
+            var session = sessions[sessionID] ?? SessionAccumulator(
+                provider: state.provider,
+                model: state.model,
+                title: title ?? sessionFallbackTitle(sessionID: sessionID, date: eventAt),
+                totalTokens: 0,
+                firstEventAt: eventAt,
+                lastEventAt: eventAt
+            )
+            session.provider = state.provider
+            session.model = state.model
+            if let title, session.title.hasPrefix("会话 ") { session.title = title }
+            session.totalTokens += Int64(delta.total)
+            session.firstEventAt = min(session.firstEventAt, eventAt)
+            session.lastEventAt = max(session.lastEventAt, eventAt)
+            sessions[sessionID] = session
+
             if group == .gpt, let rateLimits, let timestamp {
                 let snapshot = RateLimitSnapshot(
                     primary: rateLimits.primary,
@@ -278,5 +344,67 @@ final class TokenUsageScanner {
         case nil:
             break
         }
+    }
+
+    private func backfillTokenSessions(files: [URL]) {
+        var sessions: [String: SessionAccumulator] = [:]
+        for url in files {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
+            defer { try? handle.close() }
+            var provider = ""
+            var model = ""
+            var snapshot = TokenUsageVector.zero
+            var title: String?
+            let sessionID = url.deletingPathExtension().lastPathComponent
+            var framer = JSONLLineFramer()
+            let consumeLine: (Data) -> Void = { line in
+                switch CodexLogParser.parse(line: line) {
+                case .sessionMeta(let value):
+                    if let value, !value.isEmpty { provider = value }
+                case .turnContext(let value):
+                    if let value, !value.isEmpty { model = value }
+                case .userMessage(let value):
+                    if title == nil {
+                        title = value
+                        if var session = sessions[sessionID], session.title.hasPrefix("会话 ") {
+                            session.title = value
+                            sessions[sessionID] = session
+                        }
+                    }
+                case .tokenCount(let usage, _, let timestamp):
+                    let delta = TokenUsageCounts.delta(from: usage, minus: snapshot)
+                    snapshot = usage
+                    let eventAt = timestamp ?? Date()
+                    var session = sessions[sessionID] ?? SessionAccumulator(
+                        provider: provider,
+                        model: model,
+                        title: title ?? self.sessionFallbackTitle(sessionID: sessionID, date: eventAt),
+                        totalTokens: 0,
+                        firstEventAt: eventAt,
+                        lastEventAt: eventAt
+                    )
+                    session.provider = provider
+                    session.model = model
+                    if let title, session.title.hasPrefix("会话 ") { session.title = title }
+                    session.totalTokens += Int64(delta.total)
+                    session.firstEventAt = min(session.firstEventAt, eventAt)
+                    session.lastEventAt = max(session.lastEventAt, eventAt)
+                    sessions[sessionID] = session
+                case nil:
+                    break
+                }
+            }
+            while let chunk = try? handle.read(upToCount: Self.readChunkSize), !chunk.isEmpty {
+                framer.consume(chunk, consumeLine)
+            }
+        }
+        historyStore.replaceTokenSessions(sessions.map { $0.value.record(id: $0.key) })
+    }
+
+    private func sessionFallbackTitle(sessionID: String, date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM-dd HH:mm"
+        return "会话 \(formatter.string(from: date))"
     }
 }

@@ -560,6 +560,19 @@ final class HistoryStore: ObservableObject {
             );
             """
         )
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS token_sessions (
+                session_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                first_event_at REAL NOT NULL,
+                last_event_at REAL NOT NULL
+            );
+            """
+        )
 
         // Aggregates written before scan-time cost accumulation lack the
         // cost_usd column and hold no per-event costs: clear them once so
@@ -687,6 +700,100 @@ private enum HistoryStoreError: Error {
 /// queue, WAL settings and corruption recovery). Daily aggregates are kept
 /// forever; `token_scan_state` is pruned when a session file disappears.
 extension HistoryStore {
+    func tokenSessionsNeedBackfill() -> Bool {
+        syncDatabaseQueue {
+            guard database != nil else { return false }
+            let done = tokenMetaValueLocked("sessions_backfill_done") == "1"
+            guard !done else { return false }
+            return (try? scalarInt("SELECT COUNT(*) FROM token_scan_state;")) ?? 0 > 0
+        }
+    }
+
+    func tokenSessionsAreEmpty() -> Bool {
+        syncDatabaseQueue {
+            (try? scalarInt("SELECT COUNT(*) FROM token_sessions;")) == 0
+        }
+    }
+
+    func completeTokenSessionBackfill() {
+        syncDatabaseQueue {
+            try? setTokenMeta("sessions_backfill_done", value: "1")
+        }
+    }
+
+    func replaceTokenSessions(_ records: [TokenSessionRecord]) {
+        syncDatabaseQueue {
+            guard database != nil else { return }
+            do {
+                try performTransaction {
+                    try execute("DELETE FROM token_sessions;")
+                    try upsertTokenSessions(records)
+                    try pruneTokenSessions(now: Date())
+                    try setTokenMeta("sessions_backfill_done", value: "1")
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
+    func tokenSessions(limit: Int = 5) -> [TokenSessionRow] {
+        syncDatabaseQueue {
+            guard let database else { return [] }
+            let sql = """
+            SELECT session_id, provider, model, title, total_tokens, first_event_at, last_event_at
+            FROM token_sessions
+            ORDER BY last_event_at DESC
+            LIMIT ?1;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else { return [] }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, Int64(max(0, limit)))
+            var rows: [TokenSessionRow] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let sessionID = textColumn(statement, 0) else { continue }
+                rows.append(TokenSessionRow(
+                    sessionID: sessionID,
+                    provider: textColumn(statement, 1) ?? "",
+                    model: textColumn(statement, 2) ?? "",
+                    title: textColumn(statement, 3) ?? "",
+                    totalTokens: sqlite3_column_int64(statement, 4),
+                    firstEventAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
+                    lastEventAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6))
+                ))
+            }
+            return rows
+        }
+    }
+
+    func applyTokenScan(
+        deltas: [TokenUsageKey: TokenUsageCounts],
+        costs: [TokenUsageKey: Double],
+        sessionRecords: [TokenSessionRecord],
+        updatedStates: [TokenScanStateRecord],
+        removedPaths: [String]
+    ) {
+        guard !deltas.isEmpty || !sessionRecords.isEmpty || !updatedStates.isEmpty || !removedPaths.isEmpty else {
+            return
+        }
+        syncDatabaseQueue {
+            guard database != nil else { return }
+            do {
+                try performTransaction {
+                    try upsertTokenUsageDeltas(deltas, costs: costs)
+                    try upsertTokenSessions(sessionRecords)
+                    try pruneTokenSessions(now: Date())
+                    try upsertTokenScanStates(updatedStates)
+                    try deleteTokenScanStates(removedPaths)
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
     func loadTokenScanStates() -> [String: TokenScanStateRecord] {
         syncDatabaseQueue {
             guard let database else { return [:] }
@@ -725,31 +832,6 @@ extension HistoryStore {
                 )
             }
             return states
-        }
-    }
-
-    /// One scan's writes: daily aggregation + per-file states in a single
-    /// transaction so a crash can never advance an offset without its deltas.
-    func applyTokenScan(
-        deltas: [TokenUsageKey: TokenUsageCounts],
-        costs: [TokenUsageKey: Double],
-        updatedStates: [TokenScanStateRecord],
-        removedPaths: [String]
-    ) {
-        guard !deltas.isEmpty || !updatedStates.isEmpty || !removedPaths.isEmpty else {
-            return
-        }
-        syncDatabaseQueue {
-            guard database != nil else { return }
-            do {
-                try performTransaction {
-                    try upsertTokenUsageDeltas(deltas, costs: costs)
-                    try upsertTokenScanStates(updatedStates)
-                    try deleteTokenScanStates(removedPaths)
-                }
-            } catch {
-                recoverDatabase()
-            }
         }
     }
 
@@ -806,6 +888,7 @@ extension HistoryStore {
                     try execute("DELETE FROM token_usage_daily;")
                     try execute("DELETE FROM token_scan_state;")
                     try execute("DELETE FROM token_meta;")
+                    try execute("DELETE FROM token_sessions;")
                 }
             } catch {
                 recoverDatabase()
@@ -885,11 +968,82 @@ extension HistoryStore {
         syncDatabaseQueue {
             guard database != nil else { return }
             let text = ISO8601DateFormatter().string(from: date)
-            _ = try? execute(
-                "INSERT INTO token_meta (key, value) VALUES ('last_scan_at', '\(text)') "
-                    + "ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
-            )
+            do {
+                try performTransaction {
+                    try setTokenMeta("last_scan_at", value: text)
+                    try pruneTokenSessions(now: date)
+                }
+            } catch {
+                recoverDatabase()
+            }
         }
+    }
+
+    private func upsertTokenSessions(_ records: [TokenSessionRecord]) throws {
+        guard !records.isEmpty else { return }
+        guard let database else { throw HistoryStoreError.noDatabase }
+        let sql = """
+        INSERT INTO token_sessions
+            (session_id, provider, model, title, total_tokens, first_event_at, last_event_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT(session_id) DO UPDATE SET
+            provider = excluded.provider,
+            model = excluded.model,
+            title = CASE
+                WHEN token_sessions.title LIKE '会话 %' AND excluded.title NOT LIKE '会话 %'
+                THEN excluded.title ELSE token_sessions.title END,
+            total_tokens = token_sessions.total_tokens + excluded.total_tokens,
+            first_event_at = MIN(token_sessions.first_event_at, excluded.first_event_at),
+            last_event_at = MAX(token_sessions.last_event_at, excluded.last_event_at);
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw currentError() }
+        defer { sqlite3_finalize(statement) }
+
+        for record in records {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(record.sessionID, at: 1, in: statement)
+            bindText(record.provider, at: 2, in: statement)
+            bindText(record.model, at: 3, in: statement)
+            bindText(record.title, at: 4, in: statement)
+            sqlite3_bind_int64(statement, 5, record.totalTokens)
+            sqlite3_bind_double(statement, 6, record.firstEventAt.timeIntervalSince1970)
+            sqlite3_bind_double(statement, 7, record.lastEventAt.timeIntervalSince1970)
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
+        }
+    }
+
+    private func pruneTokenSessions(now: Date) throws {
+        let cutoff = now.timeIntervalSince1970 - 90 * 24 * 60 * 60
+        try execute("DELETE FROM token_sessions WHERE last_event_at < \(cutoff);")
+        try execute(
+            "DELETE FROM token_sessions WHERE session_id NOT IN "
+                + "(SELECT session_id FROM token_sessions ORDER BY last_event_at DESC LIMIT 300);"
+        )
+    }
+
+    private func scalarInt(_ sql: String) throws -> Int64 {
+        guard let statement = try prepare(sql) else { throw currentError() }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw currentError() }
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    private func setTokenMeta(_ key: String, value: String) throws {
+        guard let database else { throw HistoryStoreError.noDatabase }
+        let sql = """
+        INSERT INTO token_meta (key, value) VALUES (?1, ?2)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw currentError() }
+        defer { sqlite3_finalize(statement) }
+        bindText(key, at: 1, in: statement)
+        bindText(value, at: 2, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
     }
 
     private func upsertTokenScanStates(_ states: [TokenScanStateRecord]) throws {
