@@ -182,3 +182,9 @@
 - createTokenSchema 后复用 BEGIN IMMEDIATE 事务：无 pricing_v2=1 时清三张数据/状态/会话表，再写标记，保留其余 metadata；手动重扫也保留价格版本，避免下一次启动再次清表。源日志与 UserDefaults 额度快照不修改。
 - 独立 Swift harness 使用真实 HistoryStore/Scanner 和冻结日志副本：53 条日聚合逐字段计数相同，共 1,275,696,745 tokens；迁移后状态为空，metadata 哨兵保留，重扫后再次初始化保留 149 个文件状态。Luna 524538/19316352/130717 tokens 手算 $0.31097582，Terra 322320/3020160/30008 手算 $1.608768，与库一致。无真实 5.6-sol，合成会话 1M/2M/3M 得 $64.80。验证产物在 build/verification/pricing-spacing-anim，未修改生产库。
 - clean debug build 已通过无 warning。临时 harness 首次编译缺 SensorUsage，补入与源码同结构的 fixture 后通过；无调试代码进入产品。
+
+## 2026-10-11 Tokens 状态项间距（合并修复轮：间距提交）
+
+- 创建、设置间距更新、今日数值变化三处共用 tokensStatusLength(spacing:)，统一内容宽 + iconSpacing；硬件项原有间距与绘制逻辑不动。
+- 实际 main 创建时 extraSpacing 也传 0，与需求背景不一致；按用户验收（12pt 且数值变动后不回缩）改为读取设置。已在 commentary 说明此判断。
+- 含该改动的 clean debug build 无 warning；源码核对三条路径均共用长度计算。真实状态栏 12pt 截图及长度档位变化验收仍待完成。

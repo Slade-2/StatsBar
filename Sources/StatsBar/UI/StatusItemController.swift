@@ -110,7 +110,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             let extraSpacing = metric == metrics.last && tokensStatusItem == nil ? 0 : spacing
             statusItems[metric]?.length = statusContentWidth(for: metric) + CGFloat(extraSpacing)
         }
-        tokensStatusItem?.length = tokensStatusContentWidth()
+        tokensStatusItem?.length = tokensStatusLength(spacing: spacing)
     }
 
     private func rebuildStatusItems(using settings: AppSettings) {
@@ -149,9 +149,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItems[metric] = statusItem
         }
         if showsTokensItem {
-            tokensStatusItem = makeTokensStatusItem(
-                extraSpacing: 0
-            )
+            tokensStatusItem = makeTokensStatusItem()
             if let button = tokensStatusItem?.button {
                 button.toolTip = "StatsBar Tokens 用量"
             }
@@ -190,9 +188,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return statusItem
     }
 
-    private func makeTokensStatusItem(extraSpacing: Double) -> NSStatusItem {
+    private func makeTokensStatusItem() -> NSStatusItem {
         let statusItem = NSStatusBar.system.statusItem(
-            withLength: tokensStatusContentWidth() + CGFloat(extraSpacing)
+            withLength: tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
         )
         guard let button = statusItem.button else { return statusItem }
         button.target = self
@@ -549,13 +547,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard let image = tokenStatusImage else { return }
         button.image = image
-        let contentWidth = measuredTokensStatusWidth ?? image.size.width
-        if abs(statusItem.length - contentWidth) > 0.5 {
-            statusItem.length = contentWidth
+        let length = tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
+        if abs(statusItem.length - length) > 0.5 {
+            statusItem.length = length
         }
         button.toolTip = "Tokens 今日 \(TokenFormatting.tokens(total))"
         button.setAccessibilityLabel("Tokens")
         button.setAccessibilityValue(TokenFormatting.tokens(total))
+    }
+
+    private func tokensStatusLength(spacing: Double) -> CGFloat {
+        tokensStatusContentWidth() + CGFloat(spacing)
     }
 
     private func tokensStatusContentWidth() -> CGFloat {

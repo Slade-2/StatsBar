@@ -2,7 +2,7 @@
 
 - 分支：codex/pricing-spacing-anim；从 origin/main f47125c 开始。
 - [x] 价格：补全前缀表、事务迁移、独立验证与提交。
-- [ ] 间距：Tokens 长度统一为内容宽 + iconSpacing、独立提交。
+- [x] 间距：Tokens 长度统一为内容宽 + iconSpacing、独立提交。
 - [ ] 动画：数字/条形按值过渡、五个弹窗内容层弹出、减少动态效果门控。
 - [ ] clean debug/release、app 打包与签名检查。
 - [ ] 可执行的数据验证；记录人工 UI 与性能验证限制。
