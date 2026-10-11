@@ -34,7 +34,7 @@ struct DetailCardPreviewPane<Card: DetailCard, Content: View>: View {
             }
         }
         .padding(14)
-        .frame(width: 420, alignment: .leading)
+        .frame(width: 330, alignment: .leading)
         .coordinateSpace(.named(detailCardPreviewSpaceName))
         .background(
             .regularMaterial,

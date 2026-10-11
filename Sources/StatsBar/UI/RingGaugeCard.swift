@@ -11,7 +11,7 @@ struct RingGaugeCard: View {
     let gpuFrequencyMHz: Double?
 
     var body: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 0) {
             Spacer(minLength: 0)
             RingGauge(
                 title: "CPU",
@@ -19,6 +19,7 @@ struct RingGaugeCard: View {
                 temperature: cpuTemperature,
                 frequencyMHz: cpuFrequencyMHz
             )
+            .padding(.trailing, 28)
             RingGauge(
                 title: "GPU",
                 usage: gpuUsage,
@@ -75,11 +76,13 @@ private struct RingGauge: View {
                     .foregroundStyle(.secondary)
                 Text(ByteFormatting.temperature(temperature))
                     .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .animatedNumber(ByteFormatting.temperature(temperature))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(ByteFormatting.frequency(frequencyMHz))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(ByteFormatting.frequency(frequencyMHz))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }

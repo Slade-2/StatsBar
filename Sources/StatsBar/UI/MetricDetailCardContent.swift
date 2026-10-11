@@ -219,11 +219,11 @@ struct MetricDetailCardContent: View {
     }
 
     private func processHeader(_ ranking: ProcessRanking) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text("进程")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("PID")
-                .frame(width: 58, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
             switch ranking {
             case .cpu:
                 Text("CPU")
@@ -233,9 +233,9 @@ struct MetricDetailCardContent: View {
                     .frame(width: 76, alignment: .trailing)
             case .disk:
                 Text("读")
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
                 Text("写")
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
             }
         }
         .font(.system(size: 10, weight: .medium))
@@ -248,13 +248,13 @@ struct MetricDetailCardContent: View {
         ranking: ProcessRanking,
         isAlternate: Bool
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text(process.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(process.pid)")
-                .frame(width: 58, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
                 .foregroundStyle(.secondary)
             switch ranking {
             case .cpu:
@@ -265,9 +265,9 @@ struct MetricDetailCardContent: View {
                     .frame(width: 76, alignment: .trailing)
             case .disk:
                 Text(ByteFormatting.rate(process.diskReadBytesPerSecond))
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
                 Text(ByteFormatting.rate(process.diskWriteBytesPerSecond))
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
             }
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -307,15 +307,15 @@ struct MetricDetailCardContent: View {
     }
 
     private var networkProcessHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text("进程")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("PID")
-                .frame(width: 58, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
             Text("下载")
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
             Text("上传")
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
         }
         .font(.system(size: 10, weight: .medium))
         .foregroundStyle(.secondary)
@@ -326,18 +326,18 @@ struct MetricDetailCardContent: View {
         _ process: NetworkProcessUsage,
         isAlternate: Bool
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text(process.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(process.pid)")
-                .frame(width: 58, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
                 .foregroundStyle(.secondary)
             Text(ByteFormatting.rate(process.downloadBytesPerSecond))
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
             Text(ByteFormatting.rate(process.uploadBytesPerSecond))
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
         .padding(.horizontal, 7)
