@@ -700,6 +700,132 @@ private enum HistoryStoreError: Error {
 /// queue, WAL settings and corruption recovery). Daily aggregates are kept
 /// forever; `token_scan_state` is pruned when a session file disappears.
 extension HistoryStore {
+    func tokenSessionTitlesNeedMigration() -> Bool {
+        syncDatabaseQueue {
+            guard database != nil else { return false }
+            return tokenMetaValueLocked("session_titles_v1_done") != "1"
+        }
+    }
+
+    func tokenSessionsNeedingTitleRepair() -> [TokenSessionRow] {
+        syncDatabaseQueue {
+            guard let database else { return [] }
+            let sql = """
+            SELECT session_id, provider, model, title, total_tokens, first_event_at, last_event_at
+            FROM token_sessions
+            WHERE TRIM(title) LIKE '#%'
+               OR INSTR(LOWER(title), '<instructions') > 0
+               OR INSTR(LOWER(title), '<environment_context') > 0
+            ORDER BY last_event_at DESC;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else { return [] }
+            defer { sqlite3_finalize(statement) }
+            var rows: [TokenSessionRow] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let sessionID = textColumn(statement, 0) else { continue }
+                rows.append(TokenSessionRow(
+                    sessionID: sessionID,
+                    provider: textColumn(statement, 1) ?? "",
+                    model: textColumn(statement, 2) ?? "",
+                    title: textColumn(statement, 3) ?? "",
+                    totalTokens: sqlite3_column_int64(statement, 4),
+                    firstEventAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
+                    lastEventAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6))
+                ))
+            }
+            return rows
+        }
+    }
+
+    func updateTokenSessionTitles(_ titles: [String: String]) {
+        guard !titles.isEmpty else { return }
+        syncDatabaseQueue {
+            guard let database else { return }
+            do {
+                try performTransaction {
+                    var statement: OpaquePointer?
+                    guard sqlite3_prepare_v2(
+                        database,
+                        "UPDATE token_sessions SET title = ?1 WHERE session_id = ?2;",
+                        -1,
+                        &statement,
+                        nil
+                    ) == SQLITE_OK, let statement else { throw currentError() }
+                    defer { sqlite3_finalize(statement) }
+                    for (sessionID, title) in titles {
+                        sqlite3_reset(statement)
+                        sqlite3_clear_bindings(statement)
+                        bindText(title, at: 1, in: statement)
+                        bindText(sessionID, at: 2, in: statement)
+                        guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
+                    }
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
+    func renameTokenSessionIDs(_ changes: [String: String]) {
+        guard !changes.isEmpty else { return }
+        syncDatabaseQueue {
+            guard let database else { return }
+            do {
+                try performTransaction {
+                    let upsertSQL = """
+                    INSERT INTO token_sessions
+                        (session_id, provider, model, title, total_tokens, first_event_at, last_event_at)
+                    SELECT ?1, provider, model, title, total_tokens, first_event_at, last_event_at
+                    FROM token_sessions WHERE session_id = ?2
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        provider = CASE WHEN excluded.last_event_at > token_sessions.last_event_at THEN excluded.provider ELSE token_sessions.provider END,
+                        model = CASE WHEN excluded.last_event_at > token_sessions.last_event_at THEN excluded.model ELSE token_sessions.model END,
+                        title = CASE WHEN token_sessions.title LIKE '会话 %' OR token_sessions.title LIKE '#%' THEN excluded.title ELSE token_sessions.title END,
+                        total_tokens = token_sessions.total_tokens + excluded.total_tokens,
+                        first_event_at = MIN(token_sessions.first_event_at, excluded.first_event_at),
+                        last_event_at = MAX(token_sessions.last_event_at, excluded.last_event_at);
+                    """
+                    var upsert: OpaquePointer?
+                    guard sqlite3_prepare_v2(database, upsertSQL, -1, &upsert, nil) == SQLITE_OK,
+                          let upsert else { throw currentError() }
+                    defer { sqlite3_finalize(upsert) }
+
+                    var delete: OpaquePointer?
+                    guard sqlite3_prepare_v2(
+                        database,
+                        "DELETE FROM token_sessions WHERE session_id = ?1;",
+                        -1,
+                        &delete,
+                        nil
+                    ) == SQLITE_OK, let delete else { throw currentError() }
+                    defer { sqlite3_finalize(delete) }
+
+                    for (oldID, newID) in changes where oldID != newID {
+                        sqlite3_reset(upsert)
+                        sqlite3_clear_bindings(upsert)
+                        bindText(newID, at: 1, in: upsert)
+                        bindText(oldID, at: 2, in: upsert)
+                        guard sqlite3_step(upsert) == SQLITE_DONE else { throw currentError() }
+                        sqlite3_reset(delete)
+                        sqlite3_clear_bindings(delete)
+                        bindText(oldID, at: 1, in: delete)
+                        guard sqlite3_step(delete) == SQLITE_DONE else { throw currentError() }
+                    }
+                }
+            } catch {
+                recoverDatabase()
+            }
+        }
+    }
+
+    func completeTokenSessionTitleMigration() {
+        syncDatabaseQueue {
+            try? setTokenMeta("session_titles_v1_done", value: "1")
+        }
+    }
+
     func tokenSessionsNeedBackfill() -> Bool {
         syncDatabaseQueue {
             guard database != nil else { return false }

@@ -21,12 +21,12 @@ final class TokenUsageScanner {
         var firstEventAt: Date
         var lastEventAt: Date
 
-        func record(id: String) -> TokenSessionRecord {
+        func record(id: String, preferredTitle: String? = nil) -> TokenSessionRecord {
             TokenSessionRecord(
                 sessionID: id,
                 provider: provider,
                 model: model,
-                title: title,
+                title: preferredTitle ?? title,
                 totalTokens: totalTokens,
                 firstEventAt: firstEventAt,
                 lastEventAt: lastEventAt
@@ -39,6 +39,7 @@ final class TokenUsageScanner {
 
     private let historyStore: HistoryStore
     private let roots: [URL]
+    private let threadTitles = CodexThreadTitleLookup()
     private let queue = DispatchQueue(
         label: "com.example.StatsBar.tokenscan",
         qos: .utility
@@ -72,11 +73,12 @@ final class TokenUsageScanner {
             historyStore.resetTokenUsage()
         }
 
+        let files = discoverFiles()
+        migrateSessionTitlesIfNeeded(files: files)
         if historyStore.tokenSessionsNeedBackfill(), historyStore.tokenSessionsAreEmpty() {
-            backfillTokenSessions(files: discoverFiles())
+            backfillTokenSessions(files: files)
         }
 
-        let files = discoverFiles()
         let storedStates = historyStore.loadTokenScanStates()
         let presentPaths = Set(files.map(\.path))
         let (states, removedPaths) = reconcileStates(
@@ -105,10 +107,14 @@ final class TokenUsageScanner {
             updatedStates.append(state)
         }
 
+        let authoritativeTitles = threadTitles.titles(for: Set(sessions.keys))
+        let sessionRecords = sessions.map { id, session in
+            session.record(id: id, preferredTitle: authoritativeTitles[id])
+        }
         historyStore.applyTokenScan(
             deltas: deltas,
             costs: costs,
-            sessionRecords: sessions.map { $0.value.record(id: $0.key) },
+            sessionRecords: sessionRecords,
             updatedStates: updatedStates,
             removedPaths: removedPaths
         )
@@ -218,7 +224,7 @@ final class TokenUsageScanner {
         var finalSize = size
         var finalMtime = mtime
         var title: String?
-        let sessionID = url.deletingPathExtension().lastPathComponent
+        var sessionID = Self.sessionID(from: url)
 
         for _ in 0..<Self.maximumReloadAttempts {
             while let chunk = try? handle.read(upToCount: Self.readChunkSize),
@@ -230,7 +236,7 @@ final class TokenUsageScanner {
                         deltas: &deltas,
                         costs: &costs,
                         sessions: &sessions,
-                        sessionID: sessionID,
+                        sessionID: &sessionID,
                         title: &title,
                         newestRateLimit: &newestRateLimit
                     )
@@ -262,12 +268,13 @@ final class TokenUsageScanner {
         deltas: inout [TokenUsageKey: TokenUsageCounts],
         costs: inout [TokenUsageKey: Double],
         sessions: inout [String: SessionAccumulator],
-        sessionID: String,
+        sessionID: inout String,
         title: inout String?,
         newestRateLimit: inout RateLimitSnapshot?
     ) {
         switch CodexLogParser.parse(line: line) {
-        case .sessionMeta(let provider):
+        case .sessionMeta(let id, let provider):
+            if let id, !id.isEmpty { sessionID = id }
             if let provider, !provider.isEmpty {
                 state.provider = provider
             }
@@ -278,10 +285,10 @@ final class TokenUsageScanner {
             }
 
         case .userMessage(let text):
-            if title == nil {
-                title = text
+            if title == nil, let realTitle = CodexSessionTitle.fromUserMessage(text) {
+                title = realTitle
                 if var session = sessions[sessionID], session.title.hasPrefix("会话 ") {
-                    session.title = text
+                    session.title = realTitle
                     sessions[sessionID] = session
                 }
             }
@@ -316,7 +323,7 @@ final class TokenUsageScanner {
             var session = sessions[sessionID] ?? SessionAccumulator(
                 provider: state.provider,
                 model: state.model,
-                title: title ?? sessionFallbackTitle(sessionID: sessionID, date: eventAt),
+                title: title ?? CodexSessionTitle.fallback(startedAt: eventAt),
                 totalTokens: 0,
                 firstEventAt: eventAt,
                 lastEventAt: eventAt
@@ -355,19 +362,20 @@ final class TokenUsageScanner {
             var model = ""
             var snapshot = TokenUsageVector.zero
             var title: String?
-            let sessionID = url.deletingPathExtension().lastPathComponent
+            var sessionID = Self.sessionID(from: url)
             var framer = JSONLLineFramer()
             let consumeLine: (Data) -> Void = { line in
                 switch CodexLogParser.parse(line: line) {
-                case .sessionMeta(let value):
+                case .sessionMeta(let id, let value):
+                    if let id, !id.isEmpty { sessionID = id }
                     if let value, !value.isEmpty { provider = value }
                 case .turnContext(let value):
                     if let value, !value.isEmpty { model = value }
                 case .userMessage(let value):
-                    if title == nil {
-                        title = value
+                    if title == nil, let realTitle = CodexSessionTitle.fromUserMessage(value) {
+                        title = realTitle
                         if var session = sessions[sessionID], session.title.hasPrefix("会话 ") {
-                            session.title = value
+                            session.title = realTitle
                             sessions[sessionID] = session
                         }
                     }
@@ -378,7 +386,7 @@ final class TokenUsageScanner {
                     var session = sessions[sessionID] ?? SessionAccumulator(
                         provider: provider,
                         model: model,
-                        title: title ?? self.sessionFallbackTitle(sessionID: sessionID, date: eventAt),
+                        title: title ?? CodexSessionTitle.fallback(startedAt: eventAt),
                         totalTokens: 0,
                         firstEventAt: eventAt,
                         lastEventAt: eventAt
@@ -398,13 +406,62 @@ final class TokenUsageScanner {
                 framer.consume(chunk, consumeLine)
             }
         }
-        historyStore.replaceTokenSessions(sessions.map { $0.value.record(id: $0.key) })
+        let authoritativeTitles = threadTitles.titles(for: Set(sessions.keys))
+        historyStore.replaceTokenSessions(sessions.map { id, session in
+            session.record(id: id, preferredTitle: authoritativeTitles[id])
+        })
     }
 
-    private func sessionFallbackTitle(sessionID: String, date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MM-dd HH:mm"
-        return "会话 \(formatter.string(from: date))"
+    private func migrateSessionTitlesIfNeeded(files: [URL]) {
+        guard historyStore.tokenSessionTitlesNeedMigration() else { return }
+        var filesBySessionID: [String: URL] = [:]
+        var sessionIDChanges: [String: String] = [:]
+        for file in files {
+            let oldID = file.deletingPathExtension().lastPathComponent
+            let sessionID = Self.sessionID(from: file)
+            filesBySessionID[sessionID] = file
+            if oldID != sessionID { sessionIDChanges[oldID] = sessionID }
+        }
+        historyStore.renameTokenSessionIDs(sessionIDChanges)
+        let existingSessions = historyStore.tokenSessions(limit: 300)
+        let titles = threadTitles.titles(for: Set(existingSessions.map(\.sessionID)))
+        historyStore.updateTokenSessionTitles(titles)
+
+        let invalidSessions = historyStore.tokenSessionsNeedingTitleRepair()
+        var repairs: [String: String] = [:]
+        for session in invalidSessions {
+            let parsed = filesBySessionID[session.sessionID].flatMap(firstRealUserTitle(in:))
+            repairs[session.sessionID] = parsed ?? CodexSessionTitle.fallback(startedAt: session.firstEventAt)
+        }
+        historyStore.updateTokenSessionTitles(repairs)
+        historyStore.completeTokenSessionTitleMigration()
+    }
+
+    private func firstRealUserTitle(in url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var framer = JSONLLineFramer()
+        var result: String?
+        while result == nil,
+              let chunk = try? handle.read(upToCount: Self.readChunkSize),
+              !chunk.isEmpty {
+            framer.consume(chunk) { line in
+                guard result == nil,
+                      case .userMessage(let text) = CodexLogParser.parse(line: line) else { return }
+                result = CodexSessionTitle.fromUserMessage(text)
+            }
+        }
+        return result
+    }
+
+    private static func sessionID(from url: URL) -> String {
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard let match = stem.range(
+            of: #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#,
+            options: .regularExpression
+        ) else {
+            return stem
+        }
+        return String(stem[match])
     }
 }
