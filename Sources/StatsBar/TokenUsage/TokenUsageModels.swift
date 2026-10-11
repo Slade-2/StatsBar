@@ -16,7 +16,7 @@ enum TokenProviderGroup: String, CaseIterable, Codable, Identifiable {
         case .deepseek:
             return "DeepSeek"
         case .gpt:
-            return "GPT"
+            return "ChatGPT"
         case .other:
             return "其他"
         }
@@ -158,14 +158,14 @@ struct TokenUsageCounts: Equatable {
     }
 }
 
-/// One rate-limit window from `payload.rate_limits` (GPT sessions only).
+/// One rate-limit window from `payload.rate_limits` (ChatGPT sessions only).
 struct RateLimitWindow: Codable, Equatable {
     var usedPercent: Double
     var windowMinutes: Int?
     var resetsAt: Date?
 }
 
-/// Latest GPT rate-limit reading, persisted verbatim as a small JSON blob.
+/// Latest ChatGPT rate-limit reading, persisted verbatim as a small JSON blob.
 struct RateLimitSnapshot: Codable, Equatable {
     var primary: RateLimitWindow?
     var secondary: RateLimitWindow?
@@ -277,6 +277,28 @@ struct TokenDayUsage: Identifiable {
     }
 }
 
+struct TokenUsageDailyTotal {
+    var day: String
+    var total: Int64
+}
+
+struct TokenUsageActivityDay: Identifiable {
+    var day: String
+    var date: Date
+    var total: Int64
+    var level: Int
+
+    var id: String { day }
+}
+
+struct TokenUsageActivity {
+    var days: [TokenUsageActivityDay] = []
+    var yearTotal: Int64 = 0
+    var activeDays = 0
+    var peakDay: TokenUsageActivityDay?
+    var streakDays = 0
+}
+
 struct TokenUsageSnapshot {
     var today = TokenRangeSummary()
     var last7Days = TokenRangeSummary()
@@ -284,6 +306,7 @@ struct TokenUsageSnapshot {
     var monthToDate = TokenRangeSummary()
     var days14: [TokenDayUsage] = []
     var days30: [TokenDayUsage] = []
+    var activity = TokenUsageActivity()
     var models30: [TokenModelUsage] = []
     var modelsMonth: [TokenModelUsage] = []
     var stats = TokenUsageScanStats.empty
@@ -293,6 +316,7 @@ struct TokenUsageSnapshot {
 
     static func build(
         dailyRows: [TokenUsageDailyRow],
+        activityDailyTotals: [TokenUsageDailyTotal],
         stats: TokenUsageScanStats,
         rateLimit: RateLimitSnapshot?,
         now: Date = Date(),
@@ -322,6 +346,11 @@ struct TokenUsageSnapshot {
         snapshot.monthToDate = summary(rows: monthRows)
         snapshot.days14 = daySeries(dailyRows: dailyRows, days: 14, now: now, calendar: calendar)
         snapshot.days30 = daySeries(dailyRows: dailyRows, days: 30, now: now, calendar: calendar)
+        snapshot.activity = activitySummary(
+            dailyTotals: activityDailyTotals,
+            now: now,
+            calendar: calendar
+        )
         snapshot.models30 = modelRows(rows: dailyRows.filter { $0.day >= start30 })
         snapshot.modelsMonth = modelRowsByModel(rows: monthRows)
         return snapshot
@@ -411,6 +440,88 @@ struct TokenUsageSnapshot {
                 totalsByGroup: totalsByDay[day] ?? [:]
             )
         }
+    }
+
+    private static func activitySummary(
+        dailyTotals: [TokenUsageDailyTotal],
+        now: Date,
+        calendar: Calendar
+    ) -> TokenUsageActivity {
+        let today = calendar.startOfDay(for: now)
+        let todayKey = TokenUsageDay.string(from: today, calendar: calendar)
+        let totalsByDay = Dictionary(
+            dailyTotals.lazy.filter { $0.day <= todayKey }.map { ($0.day, max(0, $0.total)) },
+            uniquingKeysWith: +
+        )
+        let weekday = calendar.component(.weekday, from: today)
+        let currentWeekStart = calendar.date(
+            byAdding: .day,
+            value: -(weekday - 1),
+            to: today
+        ) ?? today
+        let firstDay = calendar.date(byAdding: .day, value: -364, to: currentWeekStart)
+            ?? currentWeekStart
+        let days = (0..<371).compactMap { offset -> (String, Date, Int64)? in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: firstDay) else {
+                return nil
+            }
+            let day = TokenUsageDay.string(from: date, calendar: calendar)
+            return (day, date, totalsByDay[day] ?? 0)
+        }
+
+        let sortedYearTotals = days
+            .filter { $0.1 <= today }
+            .map(\.2)
+            .sorted()
+        let percentile99: Int64
+        if sortedYearTotals.isEmpty {
+            percentile99 = 0
+        } else {
+            let index = min(sortedYearTotals.count - 1, Int(ceil(Double(sortedYearTotals.count) * 0.99)) - 1)
+            percentile99 = sortedYearTotals[index]
+        }
+
+        var activity = TokenUsageActivity()
+        activity.days = days.map { day, date, total in
+            let level: Int
+            if total == 0 {
+                level = 0
+            } else if Double(total) <= Double(percentile99) * 0.25 {
+                level = 1
+            } else if Double(total) <= Double(percentile99) * 0.50 {
+                level = 2
+            } else if Double(total) <= Double(percentile99) * 0.75 {
+                level = 3
+            } else {
+                level = 4
+            }
+            return TokenUsageActivityDay(day: day, date: date, total: total, level: level)
+        }
+        activity.yearTotal = days.reduce(Int64(0)) { $0 + $1.2 }
+        activity.activeDays = days.reduce(into: 0) { count, day in
+            if day.2 > 0 { count += 1 }
+        }
+        activity.peakDay = activity.days
+            .filter { $0.total > 0 }
+            .max {
+                if $0.total != $1.total { return $0.total < $1.total }
+                return $0.date < $1.date
+            }
+
+        var streakDay = today
+        if (totalsByDay[todayKey] ?? 0) == 0 {
+            streakDay = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        }
+        while true {
+            let key = TokenUsageDay.string(from: streakDay, calendar: calendar)
+            guard (totalsByDay[key] ?? 0) > 0 else { break }
+            activity.streakDays += 1
+            guard let previousDay = calendar.date(byAdding: .day, value: -1, to: streakDay) else {
+                break
+            }
+            streakDay = previousDay
+        }
+        return activity
     }
 }
 

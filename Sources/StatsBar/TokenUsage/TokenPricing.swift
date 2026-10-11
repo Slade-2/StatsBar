@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The table matches by model-name prefix, first match wins (list specific
 /// families before generic ones). DeepSeek entries use DeepSeek's official
-/// API prices (the current lineup is peak/valley priced), GPT entries
+/// API prices (the current lineup is peak/valley priced), ChatGPT entries
 /// OpenAI's official API prices (cache-hit price applies to cached input;
 /// output covers reasoning too, which is a subset of output and never
 /// priced separately). Models without a matching prefix are counted but

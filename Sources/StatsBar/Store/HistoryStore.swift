@@ -1068,6 +1068,35 @@ extension HistoryStore {
         }
     }
 
+    func tokenUsageDailyTotals() -> [TokenUsageDailyTotal] {
+        syncDatabaseQueue {
+            guard let database else { return [] }
+
+            let sql = """
+            SELECT day, SUM(total)
+            FROM token_usage_daily
+            GROUP BY day
+            ORDER BY day;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                return []
+            }
+            defer { sqlite3_finalize(statement) }
+
+            var totals: [TokenUsageDailyTotal] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let day = textColumn(statement, 0) else { continue }
+                totals.append(TokenUsageDailyTotal(
+                    day: day,
+                    total: sqlite3_column_int64(statement, 1)
+                ))
+            }
+            return totals
+        }
+    }
+
     func tokenScanStats() -> TokenUsageScanStats {
         syncDatabaseQueue {
             guard database != nil else { return .empty }
