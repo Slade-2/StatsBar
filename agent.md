@@ -160,3 +160,12 @@
 - `HistoryStore` 新增只读 `GROUP BY day` 总量查询；快照生成 53×7 日格，按近一年日总量 P99 分档，计算年度总量、活跃天数、单日峰值和完整历史连续天数。无新增定时器或写入/保留策略。
 - clean debug/release 构建、`scripts/build-app.sh release`、`codesign --verify --deep --strict`、`git diff --check` 和 UI 裸 `GPT` 文案搜索均通过，无编译警告。构建未遇到错误。
 - 待用户抽查汇总与数据库、柱图堆叠/hover、热力图颜色/连续天数/月标，以及真实窗口深浅色观感和滚动；未运行应用做手工交互点验。保留开始工作前已有的 `Resources/icon001.png` 工作区修改，不纳入本轮提交。
+
+## 2026-10-11 Tokens 弹窗样式统一
+
+- 继续在 `codex/token-popover-ui`，设置页卡片化已在上一条提交中；本轮单独提交，不推送、不创建 PR、不合并，保留原有 `Resources/icon001.png` 修改。
+- 从设置页抽出共享 `TokenUsageCardBackground` / `tokenUsageCard`，默认圆角、填充、顶部渐变、描边参数原样保留；额度阈值抽为共享 `TokenUsageQuotaStyle`。底部按钮通过同一背景组件使用 10pt 圆角并关闭渐变，无平行样式常量。
+- 弹窗额度、今日/本月、最近会话和模型 Top 4 全部卡片化，统一间距/内边距、字号与占比条。Store、扫描、费用、快照、会话读取、状态图标无改动；会话行、额度标签、Reset/相对时间格式、60 秒 tick、5 条会话/4 条模型限制、5 分钟运行中判定与按钮回调已逐项复核。
+- `swift package clean && swift build`、`swift build -c release`、`scripts/build-app.sh release`、`codesign --verify --deep --strict build/StatsBar.app` 和 `git diff --check` 全部通过，编译日志无 warning。
+- 独立临时 harness 注入测试数据离屏渲染深浅色设置页/弹窗和空状态；设置页与 HEAD 旧实现的 PNG 在深浅色下分别 SHA-256 完全一致。弹窗双窗口额度、5 条会话、Top 4 的 40/30/20/10% 占比及两张等高汇总卡排版已看图核对；图片位于忽略目录 `build/verification/token-popover-style/`，无调试代码进入项目。
+- 应用构建未遇到错误；临时渲染 fixture 曾触发 Swift 表达式类型检查超时，拆开构造后通过。原生 UI 工具报 `Sky Computer Use native pipe closed before response`；ImageRenderer 不支持原生开关渲染，真实窗口观感、Reset 走字、按钮跳转、真实数据和统一启动方式 idle CPU 对比仍待用户测试。

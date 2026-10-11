@@ -7,7 +7,7 @@ struct TokensStatusPopoverView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 header(now: context.date)
                 if let rateLimit = tokenUsage.snapshot.rateLimit, rateLimit.hasWindow {
                     rateLimitCard(rateLimit, now: context.date)
@@ -36,14 +36,6 @@ struct TokensStatusPopoverView: View {
             : Color(red: 245.0 / 255, green: 245.0 / 255, blue: 247.0 / 255)
     }
 
-    private var tileBackground: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-    }
-
-    private var subtleBorder: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.07)
-    }
-
     private func header(now: Date) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text("Tokens 用量")
@@ -58,7 +50,7 @@ struct TokensStatusPopoverView: View {
     }
 
     private func rateLimitCard(_ rateLimit: RateLimitSnapshot, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let primary = rateLimit.primary {
                 rateLimitRow(window: primary, now: now)
             }
@@ -66,9 +58,9 @@ struct TokensStatusPopoverView: View {
                 rateLimitRow(window: secondary, now: now)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(tileBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tokenUsageCard(accent: TokenUsageTheme.gpt)
     }
 
     private func rateLimitRow(window: RateLimitWindow, now: Date) -> some View {
@@ -76,22 +68,22 @@ struct TokensStatusPopoverView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(windowTitle(window.windowMinutes))
-                    .font(.system(size: 12, weight: .medium))
-                Spacer(minLength: 8)
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 4)
                 Text("\(TokenFormatting.usedPercent(remaining)) 剩余")
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
             }
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.10))
                     Capsule()
-                        .fill(remainingTint(remaining))
+                        .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                         .frame(width: geometry.size.width * remaining / 100)
                 }
             }
-            .frame(height: 5)
+            .frame(height: 6)
             Text(resetText(window.resetsAt, now: now))
-                .font(.system(size: 11))
+                .font(.system(size: 10))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
@@ -108,38 +100,45 @@ struct TokensStatusPopoverView: View {
     }
 
     private var summaryTiles: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             summaryTile(title: "今日", summary: tokenUsage.snapshot.today)
             summaryTile(title: "本月", summary: tokenUsage.snapshot.monthToDate)
         }
     }
 
     private func summaryTile(title: String, summary: TokenRangeSummary) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Text(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
-                .font(.system(size: 20, weight: .semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text("费用估算 \(TokenFormatting.cost(summary.total.estimatedCost))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                Text(TokenFormatting.cost(summary.total.estimatedCost))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
+                    .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("tokens")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(tileBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(12)
+        .tokenUsageCard(accent: TokenUsageTheme.deepseek)
     }
 
     private func sessionsSection(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text("最近会话")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 let running = tokenUsage.recentSessions.filter {
                     now.timeIntervalSince($0.lastEventAt) < 5 * 60
@@ -163,6 +162,9 @@ struct TokensStatusPopoverView: View {
                 }
             }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tokenUsageCard()
     }
 
     private func sessionRow(_ session: TokenSessionRow, now: Date) -> some View {
@@ -196,9 +198,7 @@ struct TokensStatusPopoverView: View {
     private var modelSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text("本月模型 Top 4")
-                .font(.system(size: 11, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .semibold))
             let total = tokenUsage.snapshot.monthToDate.total.counts.total
             if tokenUsage.snapshot.modelsMonth.isEmpty {
                 Text("暂无用量")
@@ -207,22 +207,48 @@ struct TokensStatusPopoverView: View {
             } else {
                 VStack(spacing: 7) {
                     ForEach(tokenUsage.snapshot.modelsMonth.prefix(4)) { model in
-                        HStack(spacing: 8) {
-                            Text(model.model)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
-                                .fontWeight(.semibold)
-                                .monospacedDigit()
-                            Text(total > 0 ? "\(Int((Double(model.counts.total) / Double(total) * 100).rounded()))%" : "0%")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                        .font(.system(size: 12))
+                        modelRow(model, total: total)
                     }
                 }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tokenUsageCard(accent: TokenUsageTheme.gpt)
+    }
+
+    private func modelRow(_ model: TokenModelUsage, total: Int) -> some View {
+        let fraction = total > 0 ? min(Double(model.counts.total) / Double(total), 1) : 0
+        let percentage = total > 0
+            ? "\(Int((Double(model.counts.total) / Double(total) * 100).rounded()))%"
+            : "0%"
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(model.model)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(model.model)
+                Spacer(minLength: 4)
+                Text(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.10))
+                        Capsule()
+                            .fill(TokenUsageTheme.color(for: model.provider))
+                            .frame(width: geometry.size.width * fraction)
+                    }
+                }
+                .frame(height: 4)
+                Text(percentage)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .trailing)
             }
         }
     }
@@ -232,20 +258,10 @@ struct TokensStatusPopoverView: View {
             Text("打开 Tokens 用量页")
                 .font(.system(size: 12, weight: .medium))
                 .frame(maxWidth: .infinity)
-                .frame(height: 30)
-                .background(tileBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(subtleBorder, lineWidth: 0.5)
-                }
+                .frame(height: 32)
+                .tokenUsageCard(cornerRadius: 10, showsTopGradient: false)
         }
         .buttonStyle(.plain)
-    }
-
-    private func remainingTint(_ remaining: Double) -> Color {
-        if remaining > 50 { return Color(red: 1, green: 214.0 / 255, blue: 10.0 / 255) }
-        if remaining >= 20 { return Color(red: 1, green: 159.0 / 255, blue: 10.0 / 255) }
-        return Color(red: 1, green: 69.0 / 255, blue: 58.0 / 255)
     }
 
     private func resetText(_ date: Date?, now: Date) -> String {

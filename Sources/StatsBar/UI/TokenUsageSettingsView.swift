@@ -350,17 +350,11 @@ struct TokenUsageSettingsView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.10))
                 Capsule()
-                    .fill(quotaTint(remaining))
+                    .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                     .frame(width: geometry.size.width * min(max(remaining / 100, 0), 1))
             }
         }
         .frame(height: 6)
-    }
-
-    private func quotaTint(_ remaining: Double) -> Color {
-        if remaining <= 10 { return .red }
-        if remaining <= 30 { return .orange }
-        return .green
     }
 
     private var modelSection: some View {
@@ -568,39 +562,5 @@ private struct TokenActivityHeatmapGrid: View {
             green: Double((hex >> 8) & 0xFF) / 255,
             blue: Double(hex & 0xFF) / 255
         )
-    }
-}
-
-private struct TokenUsageCardBackground: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let accent: Color?
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let accentColor = accent ?? Color.accentColor
-        let gradientOpacity = accent == nil ? 0.05 : 0.10
-        return content
-            .background {
-                shape
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.035))
-                    .overlay(alignment: .top) {
-                        LinearGradient(
-                            colors: [accentColor.opacity(gradientOpacity), accentColor.opacity(0)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 64)
-                    }
-                    .clipShape(shape)
-            }
-            .overlay {
-                shape.stroke(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
-            }
-    }
-}
-
-private extension View {
-    func tokenUsageCard(accent: Color? = nil) -> some View {
-        modifier(TokenUsageCardBackground(accent: accent))
     }
 }
