@@ -527,6 +527,7 @@ final class HistoryStore: ObservableObject {
                 output INTEGER NOT NULL DEFAULT 0,
                 reasoning INTEGER NOT NULL DEFAULT 0,
                 total INTEGER NOT NULL DEFAULT 0,
+                cost_usd REAL NOT NULL DEFAULT 0,
                 PRIMARY KEY (day, provider, model)
             );
             """
@@ -558,6 +559,19 @@ final class HistoryStore: ObservableObject {
                 value TEXT
             );
             """
+        )
+
+        // Aggregates written before scan-time cost accumulation lack the
+        // cost_usd column and hold no per-event costs: clear them once so
+        // the next scan rebuilds counts and costs from the session logs.
+        let tokenColumns = try tableColumns("token_usage_daily")
+        if !tokenColumns.contains("cost_usd") {
+            try execute("DELETE FROM token_usage_daily;")
+            try execute("DELETE FROM token_scan_state;")
+        }
+        try ensureColumn(
+            "cost_usd REAL NOT NULL DEFAULT 0",
+            in: "token_usage_daily"
         )
     }
 
@@ -718,6 +732,7 @@ extension HistoryStore {
     /// transaction so a crash can never advance an offset without its deltas.
     func applyTokenScan(
         deltas: [TokenUsageKey: TokenUsageCounts],
+        costs: [TokenUsageKey: Double],
         updatedStates: [TokenScanStateRecord],
         removedPaths: [String]
     ) {
@@ -728,7 +743,7 @@ extension HistoryStore {
             guard database != nil else { return }
             do {
                 try performTransaction {
-                    try upsertTokenUsageDeltas(deltas)
+                    try upsertTokenUsageDeltas(deltas, costs: costs)
                     try upsertTokenScanStates(updatedStates)
                     try deleteTokenScanStates(removedPaths)
                 }
@@ -738,20 +753,24 @@ extension HistoryStore {
         }
     }
 
-    private func upsertTokenUsageDeltas(_ deltas: [TokenUsageKey: TokenUsageCounts]) throws {
+    private func upsertTokenUsageDeltas(
+        _ deltas: [TokenUsageKey: TokenUsageCounts],
+        costs: [TokenUsageKey: Double]
+    ) throws {
         guard !deltas.isEmpty else { return }
         guard let database else { throw HistoryStoreError.noDatabase }
 
         let sql = """
         INSERT INTO token_usage_daily
-            (day, provider, model, input, cached, output, reasoning, total)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            (day, provider, model, input, cached, output, reasoning, total, cost_usd)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
         ON CONFLICT(day, provider, model) DO UPDATE SET
             input = input + excluded.input,
             cached = cached + excluded.cached,
             output = output + excluded.output,
             reasoning = reasoning + excluded.reasoning,
-            total = total + excluded.total;
+            total = total + excluded.total,
+            cost_usd = cost_usd + excluded.cost_usd;
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
@@ -771,6 +790,7 @@ extension HistoryStore {
             sqlite3_bind_int64(statement, 6, Int64(counts.output))
             sqlite3_bind_int64(statement, 7, Int64(counts.reasoning))
             sqlite3_bind_int64(statement, 8, Int64(counts.total))
+            sqlite3_bind_double(statement, 9, costs[key] ?? 0)
             guard sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentError()
             }
@@ -798,7 +818,7 @@ extension HistoryStore {
             guard let database else { return [] }
 
             let sql = """
-            SELECT day, provider, model, input, cached, output, reasoning, total
+            SELECT day, provider, model, input, cached, output, reasoning, total, cost_usd
             FROM token_usage_daily
             WHERE day >= ?1
             ORDER BY day;
@@ -830,7 +850,8 @@ extension HistoryStore {
                             output: Int(sqlite3_column_int64(statement, 5)),
                             reasoning: Int(sqlite3_column_int64(statement, 6)),
                             total: Int(sqlite3_column_int64(statement, 7))
-                        )
+                        ),
+                        costUSD: sqlite3_column_double(statement, 8)
                     )
                 )
             }

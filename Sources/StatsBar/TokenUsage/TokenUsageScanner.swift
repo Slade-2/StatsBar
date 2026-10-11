@@ -61,6 +61,7 @@ final class TokenUsageScanner {
         )
 
         var deltas: [TokenUsageKey: TokenUsageCounts] = [:]
+        var costs: [TokenUsageKey: Double] = [:]
         var updatedStates: [TokenScanStateRecord] = []
         var outcome = Outcome()
 
@@ -69,6 +70,7 @@ final class TokenUsageScanner {
                 at: url,
                 previous: states[url.path],
                 deltas: &deltas,
+                costs: &costs,
                 newestRateLimit: &outcome.newestRateLimit
             ) else {
                 continue
@@ -78,6 +80,7 @@ final class TokenUsageScanner {
 
         historyStore.applyTokenScan(
             deltas: deltas,
+            costs: costs,
             updatedStates: updatedStates,
             removedPaths: removedPaths
         )
@@ -149,6 +152,7 @@ final class TokenUsageScanner {
         at url: URL,
         previous: TokenScanStateRecord?,
         deltas: inout [TokenUsageKey: TokenUsageCounts],
+        costs: inout [TokenUsageKey: Double],
         newestRateLimit: inout RateLimitSnapshot?
     ) -> TokenScanStateRecord? {
         guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
@@ -190,6 +194,7 @@ final class TokenUsageScanner {
                         line,
                         state: &state,
                         deltas: &deltas,
+                        costs: &costs,
                         newestRateLimit: &newestRateLimit
                     )
                 }
@@ -218,6 +223,7 @@ final class TokenUsageScanner {
         _ line: Data,
         state: inout TokenScanStateRecord,
         deltas: inout [TokenUsageKey: TokenUsageCounts],
+        costs: inout [TokenUsageKey: Double],
         newestRateLimit: inout RateLimitSnapshot?
     ) {
         switch CodexLogParser.parse(line: line) {
@@ -248,6 +254,13 @@ final class TokenUsageScanner {
                     model: state.model.isEmpty ? "未知" : state.model
                 )
                 deltas[key, default: .zero] += delta
+                // Priced per event so peak/valley models bill by the
+                // window each delta actually happened in.
+                if let cost = TokenPricing.estimatedCost(
+                    delta, model: key.model, at: timestamp ?? Date()
+                ) {
+                    costs[key, default: 0] += cost
+                }
             }
 
             if group == .gpt, let rateLimits, let timestamp {

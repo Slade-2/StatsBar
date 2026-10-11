@@ -201,6 +201,8 @@ struct TokenUsageDailyRow {
     var provider: TokenProviderGroup
     var model: String
     var counts: TokenUsageCounts
+    /// Cost accumulated per event at scan time (USD); 0 for unpriced models.
+    var costUSD: Double = 0
 }
 
 struct TokenUsageScanStats: Equatable {
@@ -299,9 +301,9 @@ struct TokenUsageSnapshot {
         for row in rows {
             var totals = result.byGroup[row.provider] ?? TokenUsageTotals()
             totals.counts += row.counts
-            if let cost = TokenPricing.estimatedCost(row.counts, model: row.model) {
-                totals.estimatedCost = (totals.estimatedCost ?? 0) + cost
-                result.total.estimatedCost = (result.total.estimatedCost ?? 0) + cost
+            if TokenPricing.entry(for: row.model) != nil {
+                totals.estimatedCost = (totals.estimatedCost ?? 0) + row.costUSD
+                result.total.estimatedCost = (result.total.estimatedCost ?? 0) + row.costUSD
             }
             result.byGroup[row.provider] = totals
             result.total.counts += row.counts
@@ -320,8 +322,8 @@ struct TokenUsageSnapshot {
                 estimatedCost: nil
             )
             usage.counts += row.counts
-            if let cost = TokenPricing.estimatedCost(row.counts, model: row.model) {
-                usage.estimatedCost = (usage.estimatedCost ?? 0) + cost
+            if TokenPricing.entry(for: row.model) != nil {
+                usage.estimatedCost = (usage.estimatedCost ?? 0) + row.costUSD
             }
             byKey[key] = usage
         }
