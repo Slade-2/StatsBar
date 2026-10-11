@@ -22,7 +22,25 @@ struct TokenPricingEntry {
 
 enum TokenPricing {
     static let entries: [TokenPricingEntry] = [
-        // OpenAI (official API pricing, USD / 1M tokens).
+        // OpenAI (USD / 1M tokens, supplied pricing checked 2026-10-11).
+        // Short-context standard tier only: >272K input premiums and
+        // cache-write billing are not modeled (same estimate convention).
+        TokenPricingEntry(prefix: "gpt-6.1-sol", input: 2.00, cachedInput: 0.10, output: 10.00),
+        TokenPricingEntry(prefix: "gpt-6-astra", input: 10.00, cachedInput: 1.00, output: 50.00),
+        TokenPricingEntry(prefix: "gpt-6-sol", input: 2.00, cachedInput: 0.20, output: 10.00),
+        TokenPricingEntry(prefix: "gpt-6-luna", input: 0.10, cachedInput: 0.01, output: 0.50),
+        TokenPricingEntry(prefix: "gpt-6", input: 2.00, cachedInput: 0.20, output: 10.00),
+        // 5.6 promotion lasts at least through 2026-11-21; review at expiry.
+        // Standard input/cached/output: Sol 8.00/0.80/40.00,
+        // Terra 4.00/0.40/24.00, Luna 0.40/0.04/2.40; bare 5.6 = Sol.
+        TokenPricingEntry(prefix: "gpt-5.6-sol", input: 4.00, cachedInput: 0.40, output: 20.00),
+        TokenPricingEntry(prefix: "gpt-5.6-terra", input: 2.00, cachedInput: 0.20, output: 12.00),
+        TokenPricingEntry(prefix: "gpt-5.6-luna", input: 0.20, cachedInput: 0.02, output: 1.20),
+        TokenPricingEntry(prefix: "gpt-5.6", input: 4.00, cachedInput: 0.40, output: 20.00),
+        TokenPricingEntry(prefix: "gpt-5.5", input: 5.00, cachedInput: 0.50, output: 30.00),
+        TokenPricingEntry(prefix: "gpt-5.4-mini", input: 0.75, cachedInput: 0.075, output: 4.50),
+        TokenPricingEntry(prefix: "gpt-5.4-nano", input: 0.20, cachedInput: 0.02, output: 1.25),
+        TokenPricingEntry(prefix: "gpt-5.4", input: 2.50, cachedInput: 0.25, output: 15.00),
         TokenPricingEntry(prefix: "gpt-5-mini", input: 0.25, cachedInput: 0.025, output: 2.00),
         TokenPricingEntry(prefix: "gpt-5-nano", input: 0.05, cachedInput: 0.005, output: 0.40),
         TokenPricingEntry(prefix: "gpt-5", input: 1.25, cachedInput: 0.125, output: 10.00),

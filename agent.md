@@ -174,3 +174,11 @@
 
 - 按用户补充要求，将工作区中的 `Resources/icon001.png` 新应用图标提交到 `main`，与此前保留的 UI 改动分开提交。
 - PNG 为 1024×1024 RGBA；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict build/StatsBar.app` 通过，`git diff --check` 通过。
+
+## 2026-10-11 GPT 价格与历史重算（合并修复轮：价格提交）
+
+- 从最新 origin/main f47125c 新建 codex/pricing-spacing-anim；按价格 / 间距 / 动画分三提交，完成停在分支等待用户测试，不推送、不合并。
+- 按用户给定 2026-10-11 价表新增 13 个 GPT 前缀，全部先于 gpt-5；旧条目数值原样保留。注明 5.6 至少持续至 2026-11-21 的促销及标准价、短上下文与 cache write 简化。
+- createTokenSchema 后复用 BEGIN IMMEDIATE 事务：无 pricing_v2=1 时清三张数据/状态/会话表，再写标记，保留其余 metadata；手动重扫也保留价格版本，避免下一次启动再次清表。源日志与 UserDefaults 额度快照不修改。
+- 独立 Swift harness 使用真实 HistoryStore/Scanner 和冻结日志副本：53 条日聚合逐字段计数相同，共 1,275,696,745 tokens；迁移后状态为空，metadata 哨兵保留，重扫后再次初始化保留 149 个文件状态。Luna 524538/19316352/130717 tokens 手算 $0.31097582，Terra 322320/3020160/30008 手算 $1.608768，与库一致。无真实 5.6-sol，合成会话 1M/2M/3M 得 $64.80。验证产物在 build/verification/pricing-spacing-anim，未修改生产库。
+- clean debug build 已通过无 warning。临时 harness 首次编译缺 SensorUsage，补入与源码同结构的 fixture 后通过；无调试代码进入产品。
