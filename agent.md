@@ -215,3 +215,19 @@
 - 将 NumericValueTransition 从作用于 opaque ViewModifier.Content 改成直接渲染具体 Text 的 View，animatedNumber 仅提供给 Text；调用移到字体/字重/颜色等 Text 样式之后、布局修饰器之前，确保 contentTransition 在数字 Text 上。共用原有 0.4 秒 easeOut 与减少动态效果门控，不增加计时器。
 - 设置页输入/输出/缓存、额度及活动页脚统计改为独立数字 Text，说明和日期不参与翻位；设置页汇总/模型、弹窗 tile/会话/模型/占比继续复用同一套方法，条形保留 0.3 秒过渡。ForEach 继续使用 provider、sessionID、provider+model 的稳定身份，未引入按数值重建的 id。
 - swift build 通过无 warning。真实刷新及过渡帧观察将在统一运行验证阶段进行；此时尚不将修饰器接入等同于动画验收通过。
+
+
+## 2026-10-11 跟进修复：统一 Popover 关闭
+
+- 五个弹窗改为 applicationDefined，外部点击由仅在弹窗显示期间安装的 local/global 鼠标监听与已有失活通知收口；Esc、AppKit Cancel、同图标切换、换弹窗、设置/退出动作共用 closeCurrentPopover。
+- PopoverPresentation 驱动内容顶部锚点 scale 1→0.96、opacity 1→0，0.18 秒 easeIn；单次 DispatchWorkItem 到期才关闭窗口并执行设置/退出/打开另一个弹窗的后续动作。保留原有打开 spring，不移动窗口；没有常驻动画计时器或轮询。
+- 重复外部点击/失活通知保留正在进行的关闭；关闭中再次点击图标立即完成关闭，切换目标则完成旧关闭后打开目标。取消旧任务并核对弹窗身份，防止延迟回调关闭新弹窗。关闭释放 hosting 内容、presentation、鼠标监听与进程采样。
+- 减少动态效果开启时开/关均直接完成（本轮最新要求），数字/条形继续读取 SwiftUI accessibilityReduceMotion；产品中没有测试开关。
+- clean debug、release、app 打包、严格签名及 diff 检查通过，日志无 warning/error。隔离验证副本复用真实 UI、扫描器、存储与控制器，测试入口仅在 ignored build/verification/followup，不进入产品；生产源日志未修改。
+- 原生 UI 已逐个查看 CPU/GPU、内存、硬盘、网络实时卡及 Top10；发现硬盘三行副指标压缩 headline，已在换卡提交通过固定内容纵向理想尺寸修复。共享 sparkline 有最近十分钟数据；hover 鼠标动作因工具窗口定位失败未实测。
+- 实际追加 fixture 日志并扫描，Tokens 弹窗和设置页数字刷新。原生截图会等待约 0.5 秒，无法可靠捕获产品 0.4 秒过渡；图层直接渲染又漏掉 SwiftUI 数字文字，故不作为动画证据。在隔离副本放慢相同动画后，原生截图看到弹窗会话/模型、设置页分组数字的翻位中间帧，以及额度条中间宽度；产品仍为数字 0.4 秒、条形 0.3 秒、关闭 0.18 秒。未据此声称所有文字逐项及产品速度的观感验收完成。
+- 产品速度副本中五个弹窗各开关 10 次，共 50 次，均正常展示和关闭；最终 shown=0、presentations=0、pending=false、local=false、global=false。Esc、换弹窗、硬件设置及退出按钮路径已运行，退出后测试进程消失；失活关闭也在 UI 检查过程中触发。未逐一目测所有真实鼠标外部点击路径的 0.18 秒中间帧。
+- 测试副本首次编译因移除 @main 丢失隐式 actor 隔离，补测试 enum 的 @MainActor 后通过；fixture resets_at 浮点导致整条事件解码跳过，改整数后扫描通过。另一次测试脚本误用相对路径，修正工作目录后重建；这些问题没有修改生产解析逻辑。
+- 系统设置「无障碍 → 动态效果 → 减弱动态效果」实测从 off 临时切 on：隔离副本数字与额度条直接跳到最终值，五个弹窗关闭立即完成（副本原本关闭 1.8 秒用于诊断，减少动态效果下没有等待）；最终所有资源状态为零。已通过 UI 将系统开关恢复 off。未逐项捕获所有设置页数字，但复用同一门控。
+- 本轮同 open .app、无设置/弹窗、预热 10 秒、各 3×20 秒 CPU：main 3.449/3.798/3.898%（均值 3.715%），分支 3.648/4.048/4.248%（均值 3.981%），差 0.266 个百分点。短时采样不能证明严格一致；动画稳态无任务，长期 CPU 仍待用户同环境观察。原始记录在 build/verification/followup/idle-main.log 与 idle-branch.log。
+- 仍待用户确认：产品速度下逐项数字/条形与所有鼠标关闭路径的观感、sparkline hover、长期 CPU 一致性。最新 build/StatsBar.app 已通过 open 启动供测试；停在原分支，不推送、不合并。

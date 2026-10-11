@@ -42,20 +42,37 @@ extension View {
     }
 }
 
+@MainActor
+final class PopoverPresentation: ObservableObject {
+    static let closeDuration = 0.18
+    @Published private(set) var isClosing = false
+
+    func beginClosing() {
+        withAnimation(.easeIn(duration: Self.closeDuration)) {
+            isClosing = true
+        }
+    }
+}
+
 /// Animate only the rendered content; the NSPopover window and its anchor stay fixed.
 struct PopoverEntrance<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
+    @ObservedObject var presentation: PopoverPresentation
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(presentation: PopoverPresentation, @ViewBuilder content: () -> Content) {
+        self.presentation = presentation
         self.content = content()
     }
 
     var body: some View {
         content
-            .scaleEffect(reduceMotion || appeared ? 1 : 0.95, anchor: .top)
-            .opacity(reduceMotion || appeared ? 1 : 0)
+            .scaleEffect(
+                reduceMotion ? 1 : (presentation.isClosing ? 0.96 : (appeared ? 1 : 0.95)),
+                anchor: .top
+            )
+            .opacity(reduceMotion || (appeared && !presentation.isClosing) ? 1 : 0)
             .onAppear {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.72)) {
                     appeared = true
