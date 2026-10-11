@@ -142,3 +142,12 @@
 - `history.db` 新增 `token_sessions` 表；扫描增量沿用日聚合 delta 同事务写入；已有扫描状态的老库由 utility 扫描队列流式回填，只更新会话表；重扫清理会话聚合；每轮扫描剪枝 90 天及 300 条上限。用户标题从首条 user message 规范空白并截断 60 字，缺失时使用会话时间标题。
 - 首次编译发现导航状态 optional binding、数值类型和方法声明错误，已修正；最终 clean debug/release build 与 app 打包无警告。
 - 验证：`swift package clean && swift build`、`swift build -c release`、`scripts/build-app.sh release`、`codesign --verify --deep --strict build/StatsBar.app`、`git diff --check` 均通过。尚未人工点验状态栏交互、设置开关、真实会话计数和空闲 CPU 对比；本应用的状态栏 UI 自动化受限。
+
+## 2026-10-11 Tokens 弹窗修复轮
+
+- 从最新 `main` 新建 `codex/token-popover-ui`，按用户要求只在该分支提交，等待用户本地测试后再决定是否合并；不创建 PR、不推送、不合并。
+- 新增只读 `state_*.sqlite` 标题查询，标题按侧栏标题、过滤注入块后的首条真实用户消息、会话开始时间回退三级选择；会话 ID 统一到日志 `session_meta.id`/rollout UUID，并对已有错误标题后台迁移修正，不改日聚合及扫描状态。
+- 弹窗按 330pt 紧凑卡片布局重排；额度条按 `window_minutes` 标注，重置时间用 m / h+m / d+h 格式；运行中判定调整为最近 5 分钟。
+- 原始 payload 核对：本机最新 GPT `gpt-6-luna` `rate_limits` primary 为 `used_percent=8.0`、`window_minutes=43200`、`resets_at=1794287210`，secondary 缺省。43200 分钟是 30 天窗口，约 719 小时的剩余时间本身合理，原问题是固定显示 Session 标签及小时格式；改为 Monthly 标签与 d+h。原始事件位于 `rollout-2026-10-11T01-06-29-01a1295a-f4d3-7803-96e3-37a37705ffa4.jsonl`。
+- 首次编译过程中修正标题解析文件的编译问题；当前 clean debug/release 构建、app release 打包、codesign 校验及 `git diff --check` 均通过且无编译警告。
+- 待用户本地确认真实 UI 密度/不透明背景、三条会话标题和旧标题迁移、m/h/d 倒计时、5 分钟运行态、开关联动、图标与页面数值及 idle CPU；本轮未重启正在运行的旧实例，未对生产 history.db 执行升级验证。

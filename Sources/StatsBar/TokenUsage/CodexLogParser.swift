@@ -4,7 +4,7 @@ import Foundation
 /// feature needs are recognized; everything else (messages, tool calls, ...)
 /// decodes to nil and is skipped without cost.
 enum CodexLogRecord {
-    case sessionMeta(provider: String?)
+    case sessionMeta(id: String?, provider: String?)
     case turnContext(model: String?)
     case tokenCount(usage: TokenUsageVector, rateLimits: ParsedRateLimits?, timestamp: Date?)
     case userMessage(String)
@@ -31,7 +31,7 @@ enum CodexLogParser {
 
         switch envelope.type {
         case "session_meta":
-            return .sessionMeta(provider: envelope.payload?.modelProvider)
+            return .sessionMeta(id: envelope.payload?.id, provider: envelope.payload?.modelProvider)
 
         case "turn_context":
             return .turnContext(model: envelope.payload?.model)
@@ -179,6 +179,7 @@ private struct Envelope: Decodable {
         let role: String?
         let content: [ContentItem]?
         let message: String?
+        let id: String?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -189,6 +190,7 @@ private struct Envelope: Decodable {
             case role
             case content
             case message
+            case id
         }
 
         var messageText: String? {
