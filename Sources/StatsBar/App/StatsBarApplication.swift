@@ -17,18 +17,21 @@ enum StatsBarApplication {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitor = SystemMonitor()
     private let settingsStore = SettingsStore()
+    private lazy var tokenUsageStore = TokenUsageStore(historyStore: monitor.historyStore)
     private var statusItemController: StatusItemController?
     private var settingsWindowController: SettingsWindowController?
     private var radialPanelController: RadialLauncherPanelController?
     private var radialHotKey: HotKey?
     private var appliedHotkey: HotkeyConfig?
     private var settingsCancellable: AnyCancellable?
+    private var tokenSettingsCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainMenu.install()
         settingsWindowController = SettingsWindowController(
             store: settingsStore,
-            monitor: monitor
+            monitor: monitor,
+            tokenUsage: tokenUsageStore
         )
         statusItemController = StatusItemController(
             monitor: monitor,
@@ -46,12 +49,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.applyRadialLauncher(radialLauncher)
                 }
             }
+        tokenUsageStore.applyEnabled(settingsStore.settings.tokenUsageEnabled)
+        tokenSettingsCancellable = settingsStore.$settings
+            .map(\.tokenUsageEnabled)
+            .removeDuplicates()
+            .sink { [weak self] enabled in
+                MainActor.assumeIsolated {
+                    self?.tokenUsageStore.applyEnabled(enabled)
+                }
+            }
         monitor.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         monitor.setProcessSamplingEnabled(false)
         monitor.setNetworkProcessSamplingEnabled(false)
+        tokenUsageStore.stop()
         monitor.stop()
     }
 

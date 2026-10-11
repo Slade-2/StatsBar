@@ -5,14 +5,16 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let store: SettingsStore
     private let monitor: SystemMonitor
+    private let tokenUsage: TokenUsageStore
     private var savedFrame: NSRect?
 
     private static let defaultContentSize = NSSize(width: 1160, height: 760)
     private static let minimumContentSize = NSSize(width: 920, height: 520)
 
-    init(store: SettingsStore, monitor: SystemMonitor) {
+    init(store: SettingsStore, monitor: SystemMonitor, tokenUsage: TokenUsageStore) {
         self.store = store
         self.monitor = monitor
+        self.tokenUsage = tokenUsage
         super.init(window: nil)
     }
 
@@ -55,7 +57,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func makeHostingController() -> NSHostingController<SettingsView> {
-        NSHostingController(rootView: SettingsView(store: store, monitor: monitor))
+        NSHostingController(
+            rootView: SettingsView(
+                store: store,
+                monitor: monitor,
+                tokenUsage: tokenUsage
+            )
+        )
     }
 
     /// The window is created on first use so the dashboard's Charts views do

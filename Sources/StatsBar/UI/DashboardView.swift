@@ -7,6 +7,8 @@ import SwiftUI
 /// sparkline Charts) only exist while this view is on screen.
 struct DashboardView: View {
     @ObservedObject var monitor: SystemMonitor
+    @ObservedObject var settingsStore: SettingsStore
+    @ObservedObject var tokenUsage: TokenUsageStore
 
     @State private var info: SystemHardwareInfo?
     @State private var pressureBand: MemoryPressureBand = .normal
@@ -42,6 +44,9 @@ struct DashboardView: View {
                 info = SystemHardwareInfo.current()
             }
             updatePressureBand()
+            if settingsStore.settings.tokenUsageEnabled {
+                tokenUsage.scanNow()
+            }
         }
         .onReceive(monitor.$metrics) { _ in
             updatePressureBand()
@@ -113,6 +118,9 @@ struct DashboardView: View {
                 memoryCard
                 diskCard
                 networkCard
+                if settingsStore.settings.tokenUsageEnabled {
+                    DashboardTokensCard(snapshot: tokenUsage.snapshot)
+                }
             }
         }
     }
@@ -368,6 +376,58 @@ struct DashboardView: View {
     }
 }
 
+/// Dashboard card for the Tokens feature: today's total across all groups
+/// (DeepSeek + GPT + 其他), the per-group split with the GPT quota remainder,
+/// the estimated cost and the 14-day stacked bars. Rendered only while
+/// `tokenUsageEnabled` is on.
+struct DashboardTokensCard: View {
+    let snapshot: TokenUsageSnapshot
+
+    var body: some View {
+        let today = snapshot.today
+        let parts = TokenFormatting.tokensParts(today.total.counts.total)
+        let deepseek = today.totals(for: .deepseek).counts
+        let gpt = today.totals(for: .gpt).counts
+        let other = today.totals(for: .other).counts
+        let gptQuotaSuffix = snapshot.rateLimit?.primary.map { primary in
+            "额度剩 \(TokenFormatting.usedPercent(100 - min(max(primary.usedPercent, 0), 100)))"
+        }
+        let costText = today.total.estimatedCost.map { "≈ " + TokenFormatting.cost($0) } ?? "—"
+
+        DashboardMetricCard(
+            title: "Tokens",
+            symbolName: "chart.bar.fill",
+            accent: DashboardTheme.tokens,
+            content: {
+                VStack(alignment: .leading, spacing: 5) {
+                    DashboardValueText(value: parts.value, unit: parts.unit)
+                    VStack(alignment: .leading, spacing: 4) {
+                        DashboardDetailRow(
+                            label: "DeepSeek",
+                            value: TokenFormatting.tokens(deepseek.total)
+                        )
+                        DashboardDetailRow(
+                            label: "GPT",
+                            value: TokenFormatting.tokens(gpt.total),
+                            suffix: gptQuotaSuffix
+                        )
+                        if other.total > 0 {
+                            DashboardDetailRow(
+                                label: "其他",
+                                value: TokenFormatting.tokens(other.total)
+                            )
+                        }
+                        DashboardDetailRow(label: "费用估算", value: costText)
+                    }
+                }
+            },
+            footer: {
+                TokensMiniBarChart(days: snapshot.days14)
+            }
+        )
+    }
+}
+
 /// Fixed per-metric accent colors used by the dashboard cards.
 private enum DashboardTheme {
     static let cpu = Color(red: 10 / 255, green: 132 / 255, blue: 255 / 255)
@@ -375,6 +435,7 @@ private enum DashboardTheme {
     static let memory = Color(red: 48 / 255, green: 209 / 255, blue: 88 / 255)
     static let disk = Color(red: 255 / 255, green: 159 / 255, blue: 10 / 255)
     static let network = Color(red: 100 / 255, green: 210 / 255, blue: 255 / 255)
+    static let tokens = Color(red: 255 / 255, green: 214 / 255, blue: 10 / 255)
 }
 
 /// Fixed metric card geometry: across all window widths the cards keep this
@@ -391,12 +452,12 @@ private struct DashboardSparklineConfiguration {
     let descriptor: HistorySeriesDescriptor
 }
 
-private struct DashboardMetricCard<Content: View>: View {
+private struct DashboardMetricCard<Content: View, Footer: View>: View {
     let title: String
     let symbolName: String
     let accent: Color
-    let sparkline: DashboardSparklineConfiguration
     private let content: Content
+    private let footer: Footer
 
     init(
         title: String,
@@ -404,19 +465,33 @@ private struct DashboardMetricCard<Content: View>: View {
         accent: Color,
         sparkline: DashboardSparklineConfiguration,
         @ViewBuilder content: () -> Content
+    ) where Footer == DashboardSparklineView {
+        self.title = title
+        self.symbolName = symbolName
+        self.accent = accent
+        self.content = content()
+        self.footer = DashboardSparklineView(configuration: sparkline)
+    }
+
+    init(
+        title: String,
+        symbolName: String,
+        accent: Color,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.symbolName = symbolName
         self.accent = accent
-        self.sparkline = sparkline
         self.content = content()
+        self.footer = footer()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             header
             content
-            DashboardSparklineView(configuration: sparkline)
+            footer
                 .frame(maxWidth: .infinity, maxHeight: 60)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
@@ -479,6 +554,7 @@ private struct DashboardValueText: View {
 private struct DashboardDetailRow: View {
     let label: String
     let value: String
+    var suffix: String? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -491,6 +567,12 @@ private struct DashboardDetailRow: View {
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+            if let suffix {
+                Text(suffix)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }

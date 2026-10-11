@@ -310,6 +310,51 @@
 - 用户确认后把 `codex/polish` 以 `--no-ff` 合并到 `main`，merge commit `def73a1`（合并 6 项优化 + 两项修复），并推送到 `origin/main`。
 - 本次 `agent.md` 自动合并成功（main 侧与分支侧均为追加，无冲突，第 1–13 节 + 第 14–15 节完整保留）。
 - 合并后在 main 上重新 `swift package clean` + `swift build` / `swift build -c release`（均 0 warning）、`scripts/build-app.sh release` + `codesign --verify --deep --strict` 全部通过。
+
+### 17. Tokens 用量监控：Codex 日志增量解析 + 仪表盘卡 + 「功能 · Tokens 用量」页（2026-10-10，codex/token-usage）
+
+#### 改了什么
+
+- 新增 Tokens 用量监控（默认开启；`AppSettings` schema v4 → v5，新增 `tokenUsageEnabled`，旧数据解码默认 true 并按既有模式回写 v5）。只读解析 `~/.codex/sessions/**/*.jsonl` 与 `~/.codex/archived_sessions/**/*.jsonl`，按会话提供方/模型统计 token；不联网、不调任何 API、不新增状态栏项。
+- 数据层（`Sources/StatsBar/TokenUsage/`）：
+  - `CodexLogParser`：行级解析三类记录（`session_meta.model_provider`、`turn_context.model`、`event_msg.token_count` 的 `info.total_token_usage` 与 `rate_limits`），独立类型便于以后加其他来源；`JSONLLineFramer` 流式分帧：坏行跳过、尾部半行不消费（下次续读）、超 1MB 单行整行丢弃且不占内存、空文件无操作。
+  - `TokenUsageScanner`：只在私有 utility 串行队列运行；稳态仅 stat（size+mtime 相同直接跳过），变化文件从 `token_scan_state.offset` 续读；相邻 `token_count` 累计值差分按事件 timestamp 的**本地日期**归属到天并入 `token_usage_daily`（主键 day+provider+model，增量 upsert）；累计回退视为文件重置、按当前累计计入；session 文件被 Codex 从 sessions/ 移到 archived_sessions/（同名）时按文件名重挂接状态避免整文件重计；文件被删除只清理 scan state，已聚合数据长期保留。单次扫描的“聚合 + 状态”写在同一事务。
+  - `TokenPricing`：按模型前缀匹配的价格表（USD/1M tokens）：DeepSeek 官方价（输入 0.28 / 缓存命中 0.028 / 输出 0.42，chat 与 reasoner 同价）、OpenAI 官方 API 价（gpt-5、gpt-5-mini/nano、gpt-4.1 系列、gpt-4o 系列、o1/o3/o4-mini）；未知模型只统计 tokens、费用显示 `—`。
+  - `TokenUsageStore`（MainActor）：启动后台首扫不阻塞、60 秒节奏、打开仪表盘/Tokens 页补扫、开关关闭即停扫；结果回主线程发布快照；GPT 额度快照（最新一条 rate_limits + 捕获时间）存 UserDefaults 小 JSON（`StatsBar.TokenRateLimitSnapshot`）。「重新扫描」= 清空三张 token 表后全量重读。
+  - `HistoryStore` 同文件扩展：新增 `token_usage_daily` / `token_scan_state` / `token_meta` 三张表，复用现有连接、WAL 与损坏恢复逻辑。
+- 口径（以 token-monitor 的 tokscale 语义为参照，真实字段有出入处做了扩展）：
+  - 存储的 `input` 与 `cached` 互斥、`reasoning` 是 `output` 的子集不重复计入，恒有 `input + cached + output == total`，且 `total` 等于日志 `total_tokens`（对齐“尾值与日志核对”）。
+  - 真实日志同时存在两种约定：OpenAI 系 `total = input + output`（input 含缓存），自定义提供方（DeepSeek/MiMo 等）`total = input + cache + output`（input 不含缓存）。差分时用该恒等式在 delta 级自动判别（全量 10.5k 个 delta 零例外、无混合文件）；判别失败时按 `cached <= input ? input-cached : input` 兜底。
+  - 分组：`model_provider` 优先（含 "deepseek" → DeepSeek，含 "openai" → GPT），否则模型前缀兜底（deepseek* → DeepSeek；gpt*/o*/codex* → GPT），都对不上归「其他」组。真实数据里 MiMo 会话落「其他」，按规格计入总量、在汇总与模型表中单独列行；仪表盘大数值取全组总量（三组之和），并只在「其他」非零时多显示一行。
+- UI：
+  - 仪表盘新增 Tokens 卡（290×200、主题色 #FFD60A，排网络卡之后，`tokenUsageEnabled` 关闭时不显示）：大数值=今日总 tokens（1.23M 缩放）、DeepSeek/GPT（+其他）今日量、GPT 行尾「额度剩 x%」（有额度快照时）、费用估算一行（`≈ $x`）；底部近 14 天每日总量堆叠柱图（DeepSeek 黄 / GPT 青 / 其他灰），hover 显示日期 + 各组量与总量。
+  - 「功能」组新增「Tokens 用量」页：顶部滑动开关；今日/近 7 天/近 30 天汇总表（DeepSeek/GPT/其他/合计 × 总量/输入/输出/缓存/估算费用）；GPT 额度块（primary/secondary 已用百分比 + 自绘分色进度条 + 本地时区重置时间 + 快照捕获时间，无快照整块隐藏）；按模型明细表（近 30 天）；近 30 天每日堆叠柱图（带图例与坐标轴）；数据来源状态块（日志目录 / 会话文件数 / 含 token 数据会话数 / 已解析事件数 / 上次扫描 + 重新扫描按钮）；页面小字注明费用为估算、GPT 走订阅时是 API 等值非实际支出。
+- 未做（按规格）：无状态栏项、无 DeepSeek 余额查询、无逐会话明细、不联网校验价格。
+
+#### 怎么实现的（关键点）
+
+- `HistoryStore` 的 private 成员只在同文件可见，token 存储方法写成 `HistoryStore.swift` 末尾的同文件扩展，避免把连接/队列暴露成 internal。
+- 保持“解析在后台、发布在主线程”：scanner 完成回调切回主队列；快照刷新沿用项目既有做法（视图同款同步小查询），未引入跨线程持有 HistoryStore 的 Sendable 警告。
+- 仪表盘卡把 `DashboardMetricCard` 泛化为 `Content + Footer` 两个泛型（原有 sparkline 初始化器保留），Tokens 卡复用同一卡壳；卡面抽成 internal 的 `DashboardTokensCard(snapshot:)`，便于离屏注入数据两态核对。设置页的额度进度条自绘（Capsule）以保证分色在任意样式下生效。
+
+#### 遇到的问题
+
+- 真实日志两种字段约定（见上），且部分自定义提供方会话在同一文件内 `input` 增量追不上 `cached` 增量——只能在 delta 级判别约定，事件级绝对值判别会误判。
+- tokscale 的 Codex 读取用 `last_token_usage` 每轮求和，对自定义提供方会因 `input-cached` 夹到 0 而少算；本实现用累计差分 + 双约定判别，保证与日志 `total_tokens` 尾值一致。
+- `ImageRenderer` 渲染 `GroupBox` 会把内容压成 0 高度（页面只剩分组标题），离屏核对改为 `NSHostingView` + 真实 `NSWindow`（屏幕外摆位）+ `cacheDisplay` 抓帧；页面 `onAppear` 会触发补扫，抓帧前先等 `isScanning == false` 再截图。
+- 会话文件按路径存状态时，「归档移动」（同名换目录）会被当成新文件整文件重计；扫描前先按文件名对账并重挂接状态（强制一次 stat 失配 pass 以落新路径，offset 未变所以不读内容）。
+- 首次交付验证时真实 history.db 已带有探针跑出的状态（另一个 UserDefaults 域），为保证“首扫即捕获额度快照”的产品行为，一次性清空三张 token 表让 .app 全量重建（等同用户首次启用）；仅重建聚合，不影响源日志。
+
+#### 验证
+
+- `swift package clean` 后 `swift build` / `swift build -c release` 全量 0 warning；`scripts/build-app.sh release` + `codesign --verify --deep --strict` 通过；release 二进制无 `DevTokenProbe`/`STATSBAR_TOKEN_PROBE` 残留。
+- 临时探针（已删除）fixture 断言全 PASS：首扫分组/字段正确（含 OpenAI 约定、自定义约定、provider 优先于模型名、codex 前缀、未知模型归其他）；二次扫描 0.8ms 级零变化（幂等）；append 只加差值；文件截断/重写按“当前累计计入”且不产生负数；尾部半行补全后才计入；坏行/1.2MB 超长行/1.3MB 无换行半行/空文件均不中断；同文件“聚合+状态”一致；重新扫描重建与增量结果一致（被截断文件的历史除外，符合语义）；额度快照取最新一条（primary 75% / secondary 20% / 捕获时间正确）；AppSettings v4→v5 迁移默认开启并回写 v5。
+- 冻结真实日志副本（145 文件、372MB）：首扫 3.35–3.61s（后台），二次扫描 8ms（仅 stat）；与独立 Python 参照实现逐项相等（DeepSeek/GPT/Other 各组总量、逐日、逐模型；GPT `16,867,481`、Other `351,465,983` 完全一致）。“会话尾值 vs 数据库”定点抽查：单日单文件行的 DB 值与文件尾值完全相等（4/4），跨日/跨模型会话的每日行等于当日增量（如 06-16 deepseek-v4-pro = 7,699,809）。
+- 真实应用（debug 直跑 + release .app）：首扫后 `history.db` 三表就位（145 文件 / 132 含用量 / 事件数），全部 offset==size；重启后未变文件 offset 不动、总量只增加当前活跃会话的增量、事件数只加活跃文件的新事件；`com.example.StatsBar` 域写入的额度快照与日志最后一条 GPT rate_limits 一致（primary 100%、window 43200、resets_at 2026-07-21T20:04:07Z、capturedAt 2026-06-22T01:43:00Z）。
+- 会话归档移动探针：移动前后总量不变（无双计），状态行重挂到新路径且 caught-up，后续扫描仍为 stat-only。
+- UI 离屏核对（探针已删除）：卡三类（有数据+额度 / 有数据无额度 / 无数据）与页面两态（有数据含额度块、无数据隐藏额度块）在 706/946 宽度抓帧正常；汇总表、模型表、堆叠柱图、额度进度条分色（75% 橙 / 20% 绿）、重新扫描按钮态正常。
+- 性能与常驻：与 main 基线交替 A/B（同 `open` 口径）：本分支 idle CPU 1.8/0.8/0.8/0.7/0.5 与 1.2/0.8/0.7/0.3/0.7，基线 1.6/0.6/0.8/8.3/5.2 与 1.9/0.9/0.8/0.7/0.4（基线出现一次 8.3% 瞬时）；RSS 82.4MB vs 81.7MB；稳态每 60s 仅一次 stat 扫描（~8ms）。
+- 残留风险：卡片/页面的 hover 与开关停扫是运行时行为，离屏无法点验；价格表为人工录入的官方价（未联网核验，DeepSeek 与 OpenAI 未来调价需更新 `TokenPricing`）；“同名唯一候选”重挂接在极端场景（复制同名会话文件到另一目录）可能误挂，属低概率边缘。
 - 分支 `codex/polish` 保留（本地与远端均存在），便于后续继续迭代。
 
 ### 16. 设置结构调整：硬件监控设置 / 「其他·通用」/ 全页滑动开关（2026-10-09，codex/settings-regroup）
