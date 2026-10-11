@@ -220,7 +220,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func makePopover(for metric: MonitorMetric) -> NSPopover {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.delegate = self
 
         let rootView = MetricDetailView(
@@ -233,7 +233,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 NSApplication.shared.terminate(nil)
             }
         )
-        let hostingController = NSHostingController(rootView: rootView)
+        let hostingController = NSHostingController(rootView: PopoverEntrance { rootView })
         hostingController.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hostingController
         return popover
@@ -242,13 +242,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func makeTokensPopover() -> NSPopover {
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.delegate = self
         let rootView = TokensStatusPopoverView(
             tokenUsage: tokenUsage,
             openTokensUsageSettings: openTokenUsageSettings
         )
-        let hostingController = NSHostingController(rootView: rootView)
+        let hostingController = NSHostingController(rootView: PopoverEntrance { rootView })
         hostingController.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hostingController
         return popover

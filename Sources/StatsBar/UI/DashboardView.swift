@@ -529,6 +529,7 @@ private struct DashboardValueText: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             headline
+                .animatedNumber(value + unit)
             Spacer(minLength: 0)
         }
         .lineLimit(1)
@@ -564,11 +565,13 @@ private struct DashboardDetailRow: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
+                .animatedNumber(value)
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if let suffix {
                 Text(suffix)
+                    .animatedNumber(suffix)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

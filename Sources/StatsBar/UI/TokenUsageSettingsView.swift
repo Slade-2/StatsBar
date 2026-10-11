@@ -101,6 +101,7 @@ struct TokenUsageSettingsView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -110,6 +111,7 @@ struct TokenUsageSettingsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 let parts = TokenFormatting.tokensParts(summary.total.counts.total)
                 Text(parts.value + parts.unit)
+                    .animatedNumber(parts.value + parts.unit)
                     .font(.system(size: 26, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -135,6 +137,7 @@ struct TokenUsageSettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .fontWeight(.semibold)
                     .monospacedDigit()
             }
@@ -159,6 +162,7 @@ struct TokenUsageSettingsView: View {
                     .fontWeight(.medium)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.tokens(counts.total))
+                    .animatedNumber(TokenFormatting.tokens(counts.total))
                     .fontWeight(.semibold)
                     .monospacedDigit()
             }
@@ -175,6 +179,7 @@ struct TokenUsageSettingsView: View {
 
     private func smallCount(_ title: String, _ count: Int) -> some View {
         Text("\(title) \(TokenFormatting.compactStatusTokens(Int64(count)))")
+            .animatedNumber("\(title) \(TokenFormatting.compactStatusTokens(Int64(count)))")
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,6 +249,7 @@ struct TokenUsageSettingsView: View {
                     Text("近一年 ·")
                         .foregroundStyle(.secondary)
                     Text("连续 \(activity.streakDays) 天")
+                        .animatedNumber("连续 \(activity.streakDays) 天")
                         .fontWeight(.medium)
                         .foregroundStyle(Color.accentColor)
                 }
@@ -255,6 +261,7 @@ struct TokenUsageSettingsView: View {
 
             HStack(alignment: .center, spacing: 12) {
                 Text(activityFooter(activity))
+                    .animatedNumber(activityFooter(activity))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -334,6 +341,7 @@ struct TokenUsageSettingsView: View {
                     .font(.system(size: 11, weight: .semibold))
                 Spacer(minLength: 4)
                 Text("\(TokenFormatting.usedPercent(remaining)) 剩余")
+                    .animatedNumber("\(TokenFormatting.usedPercent(remaining)) 剩余")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
             }
             quotaBar(remaining: remaining)
@@ -352,6 +360,7 @@ struct TokenUsageSettingsView: View {
                 Capsule()
                     .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                     .frame(width: geometry.size.width * min(max(remaining / 100, 0), 1))
+                    .animatedBar(remaining)
             }
         }
         .frame(height: 6)
@@ -390,6 +399,7 @@ struct TokenUsageSettingsView: View {
                     .help(model.model)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.tokens(model.counts.total))
+                    .animatedNumber(TokenFormatting.tokens(model.counts.total))
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .lineLimit(1)
             }
@@ -400,10 +410,12 @@ struct TokenUsageSettingsView: View {
                         Capsule()
                             .fill(TokenUsageTheme.color(for: model.provider))
                             .frame(width: geometry.size.width * fraction)
+                            .animatedBar(fraction)
                     }
                 }
                 .frame(height: 4)
                 Text(TokenFormatting.cost(model.estimatedCost))
+                    .animatedNumber(TokenFormatting.cost(model.estimatedCost))
                     .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 56, alignment: .trailing)

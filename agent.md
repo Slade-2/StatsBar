@@ -188,3 +188,15 @@
 - 创建、设置间距更新、今日数值变化三处共用 tokensStatusLength(spacing:)，统一内容宽 + iconSpacing；硬件项原有间距与绘制逻辑不动。
 - 实际 main 创建时 extraSpacing 也传 0，与需求背景不一致；按用户验收（12pt 且数值变动后不回缩）改为读取设置。已在 commentary 说明此判断。
 - 含该改动的 clean debug build 无 warning；源码核对三条路径均共用长度计算。真实状态栏 12pt 截图及长度档位变化验收仍待完成。
+
+## 2026-10-11 数字与 Popover 动画（合并修复轮：动画提交）
+
+- 新增共享 ValueAnimations：numericText + 0.4 秒 easeOut，仅绑定显示值变化；覆盖 Tokens 汇总/分组/输入输出缓存/费用/额度/会话/模型/活动数字，以及仪表盘 Tokens 与五张硬件卡主副数值。额度与模型条宽度按值 0.3 秒 easeOut；不改状态栏模板图动画。
+- 五个 Popover 共用 PopoverEntrance：内容从顶部锚点 0.95 缩放并淡入，spring response=0.32、dampingFraction=0.72。常规模式禁用 NSPopover 自带动画，关闭即时完成；减少动态效果时跳过内容动画并回退系统默认。窗口位置与锚点代码未改，不新增任何计时器/轮询。
+- 数字、条形与入口均读取 accessibilityReduceMotion，并禁用对应 transaction 动画。popover 创建时通过 NSWorkspace 读取系统设置选择是否采用系统动画。
+- 验证：clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过；编译日志 0 warning / 0 error。最后仅调整 modifier 缩进，再次 debug/app release 构建与签名验证通过。
+- 补充价格测试：13 个前缀（含大小写与日期后缀）正确命中；19 个旧条目逐行保持；通过临时 harness 暴露迁移方法、SQLite trigger 注入删除失败，验证三表与标记全部回滚；成功后手动 reset 保留 pricing_v2。fixture 和暴露方法仅在 build/verification 中，产品代码无测试入口。
+- 已备份真实 history.db 后用 open 启动新 app；生产库 pricing_v2=1、149 个扫描状态、Luna 成本 $0.31097582，首次重建已完成。冻结日志的逐字段计数对比和二次初始化验证见价格记录；真实数据会继续随正在运行的 Codex 会话变化，无真实 5.6-sol，不能声称完成真实 Sol 页面核对。
+- main 基线由 git archive origin/main 单独 release 打包，两版本均通过 open .app 启动、无设置/弹窗；预热 10 秒后各测 3×20 秒进程累计 CPU 时间。main 3.448/11.744/5.847%（平均 7.013%），分支 3.249/3.498/4.748%（平均 3.832%）。未观察到 CPU 增长；短时基线波动大，不代表长期统计上完全一致。原始记录在 build/verification/pricing-spacing-anim/idle-*.log。
+- 原生 UI 工具最初成功读取旧版 Tokens 弹窗及截图；关闭设置后 AX 调用报 timeoutReached，SystemUIServer 无可选 app，未能完成状态项操作。因此 12pt 间距截图/数值档位变化、数字/条形/弹出动画观感、减少动态效果系统开关实测、五个弹窗各连续开关 10 次仍待用户测试；不把源码检查当作目测通过。
+- 交付停在 codex/pricing-spacing-anim，三主题各一提交，不推送、不创建 PR、不合并。新构建 app 已运行供本机测试。

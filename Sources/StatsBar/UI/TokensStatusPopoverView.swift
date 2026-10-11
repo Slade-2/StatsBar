@@ -71,6 +71,7 @@ struct TokensStatusPopoverView: View {
                     .font(.system(size: 11, weight: .semibold))
                 Spacer(minLength: 4)
                 Text("\(TokenFormatting.usedPercent(remaining)) 剩余")
+                    .animatedNumber("\(TokenFormatting.usedPercent(remaining)) 剩余")
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
             }
             GeometryReader { geometry in
@@ -79,6 +80,7 @@ struct TokensStatusPopoverView: View {
                     Capsule()
                         .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                         .frame(width: geometry.size.width * remaining / 100)
+                        .animatedBar(remaining)
                 }
             }
             .frame(height: 6)
@@ -113,6 +115,7 @@ struct TokensStatusPopoverView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 4)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -120,6 +123,7 @@ struct TokensStatusPopoverView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
+                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
                     .font(.system(size: 22, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -145,6 +149,7 @@ struct TokensStatusPopoverView: View {
                 }.count
                 if running > 0 {
                     Text("\(running) 个运行中")
+                        .animatedNumber("\(running) 个运行中")
                         .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Color(red: 48.0 / 255, green: 209.0 / 255, blue: 88.0 / 255))
@@ -183,6 +188,7 @@ struct TokensStatusPopoverView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.compactStatusTokens(session.totalTokens))
+                    .animatedNumber(TokenFormatting.compactStatusTokens(session.totalTokens))
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
             }
@@ -232,6 +238,7 @@ struct TokensStatusPopoverView: View {
                     .help(model.model)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
+                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
             }
@@ -242,10 +249,12 @@ struct TokensStatusPopoverView: View {
                         Capsule()
                             .fill(TokenUsageTheme.color(for: model.provider))
                             .frame(width: geometry.size.width * fraction)
+                            .animatedBar(fraction)
                     }
                 }
                 .frame(height: 4)
                 Text(percentage)
+                    .animatedNumber(percentage)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 34, alignment: .trailing)
