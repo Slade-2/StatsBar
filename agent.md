@@ -243,3 +243,14 @@
 - 源码核对发现环心实际是温度与频率、仪表盘使用普通实时卡；用户明确确认「保留现有布局，仅给温度和频率补数字动画」。因此未新增百分比或改仪表盘结构。
 - RingGauge 两个数字 Text 在字体/颜色之后、布局之前直接调用已有 animatedNumber；CPU/GPU 位置固定、无按数值变化的 id 或条件分支，不重建 Text。无功耗字段；弧线现有动画不改。仪表盘百分比和副指标原本已有同一动画。
 - swift build 通过无 warning；减少动态效果继续使用 ValueAnimations 内置门控，运行观察将在交付前记录。实现阶段未遇到错误。
+
+## 2026-10-11 硬件小修：CPU/GPU 两行状态项与统一验证
+
+- CPU/GPU 模板图改为上 CPU、下 GPU，两行右对齐；CPU 图标仍为原 13×13pt、11pt symbol 配置，纵向居中。与网络共用 twoLineStatusImage 的 10pt 行高 / 20pt 总高；CPU 数字沿用 11pt monospacedDigit，网络沿用 9pt。最大宽度兜底改为一行 100%，百分比补齐、GPU 缺失占位、缓存、原生 bitmap 与点击路径不改。
+- clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过，产品日志无 warning/error。
+- ignored build/verification/followup/harness 复制最新产品源码，仅在副本加控制入口/确定性样本；原生 UI 逐个打开四硬件弹窗：圆环、内存分类、内存/硬盘/网络大数字和副指标、sparkline、Top10 与底部工具条均已看图核对。长进程名继续中间省略；CPU 卡按屏幕高度分开核对，没有把所有 CPU 卡一起展开。
+- 每秒注入确定性 CPU/GPU 使用率、温度、频率，保持产品 0.4 秒速度；CPU 弹窗与仪表盘分别观察超过 3 秒，原生截图捕获圆环温度/频率与仪表盘百分比/副指标数字翻位中间帧。系统设置减少动态效果实际从 off 切 on 检查，开启时数字显示最终值；最终恢复 off。
+- 运行状态项长度：间距 0 时 CPU 内容/总宽 42/42pt、网络 34/34pt；间距 24 时分别 42/66pt、34/58pt。点击测试入口调用原状态按钮 action 后打开 CPU 弹窗。提取真实绘制函数生成 CPU/网络并排 PNG：确认上 CPU/下 GPU、右对齐、图标居中，20pt 总高且 template=true，见 build/hardware-status.png。真实菜单栏深浅色截图与物理鼠标点击仍待用户确认。
+- 临时 harness 曾因 SensorUsage 缺 fanRPM 编译失败、Timer closure 触发 MainActor warning，补 nil 参数并切回 MainActor 后副本构建通过；测试修改均在 ignored build 中。基线打包首次指定尚不存在的工作目录，创建目录后修正；重启副本遇到旧进程退出中的 -600，进程结束后重新 open 成功。产品代码未遇到编译错误。
+- 最新 origin/main 96ed604 独立 archive/release 打包，两个版本均仅一个 StatsBar 实例、同 open .app 启动、无设置/弹窗、预热 10 秒，各测 3×20 秒进程累计 CPU 时间：main 3.947/5.148/4.248%（均值 4.448%），本分支 3.548/3.898/4.248%（均值 3.898%）。未见空闲 CPU 回退；短时样本不证明长期严格一致。日志在 build/hardware-idle-main.log、build/hardware-idle-branch.log。
+- 三主题按宽度 / 圆环动画 / 状态栏布局各提交一次；保留当前 codex/pricing-spacing-anim，不推送、不合并。最新 build/StatsBar.app 已通过 open 启动，供用户测试。验证进度与边界记于 ignored build/hardware-fixes-progress.md、build/hardware-verification-notes.md。

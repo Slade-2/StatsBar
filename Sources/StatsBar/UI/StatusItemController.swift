@@ -689,84 +689,73 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func cpuStatusImage(cpu: String, gpu: String) -> NSImage {
         cachedStatusImage(for: .cpu, key: "\(cpu)|\(gpu)") {
-            let font = statusFont(for: .cpu)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor.black
-            ]
-            let text = "\(paddedStatusPercentage(cpu))  \(paddedStatusPercentage(gpu))" as NSString
-            let iconSize = NSSize(width: 13, height: 13)
-            let iconGap: CGFloat = 3
-            let textSize = text.size(withAttributes: attributes)
-            let imageSize = NSSize(
-                width: iconSize.width + iconGap + ceil(textSize.width),
-                height: 16
+            twoLineStatusImage(
+                top: paddedStatusPercentage(cpu),
+                bottom: paddedStatusPercentage(gpu),
+                font: statusFont(for: .cpu),
+                symbolName: MonitorMetric.cpu.symbolName
             )
-            let symbol = NSImage(
-                systemSymbolName: MonitorMetric.cpu.symbolName,
-                accessibilityDescription: MonitorMetric.cpu.title
-            )?.withSymbolConfiguration(
-                NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-            )
-
-            return templateImage(size: imageSize) { _ in
-                symbol?.draw(
-                    in: NSRect(
-                        x: 0,
-                        y: (imageSize.height - iconSize.height) / 2,
-                        width: iconSize.width,
-                        height: iconSize.height
-                    ),
-                    from: .zero,
-                    operation: .sourceOver,
-                    fraction: 1,
-                    respectFlipped: false,
-                    hints: nil
-                )
-                text.draw(
-                    at: NSPoint(
-                        x: iconSize.width + iconGap,
-                        y: (imageSize.height - textSize.height) / 2
-                    ),
-                    withAttributes: attributes
-                )
-                return true
-            }
         }
     }
 
     private func networkStatusImage(download: String, upload: String) -> NSImage {
         cachedStatusImage(for: .network, key: "\(upload)\n\(download)") {
-            let font = statusFont(for: .network)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor.black
-            ]
-            let top = "↑\(upload)" as NSString
-            let bottom = "↓\(download)" as NSString
-            let textWidth = ceil(
-                max(
-                    top.size(withAttributes: attributes).width,
-                    bottom.size(withAttributes: attributes).width
-                )
+            twoLineStatusImage(
+                top: "↑\(upload)",
+                bottom: "↓\(download)",
+                font: statusFont(for: .network)
             )
-            let lineHeight: CGFloat = 10
-            let imageSize = NSSize(
-                width: textWidth,
-                height: lineHeight * 2
-            )
+        }
+    }
 
-            return templateImage(size: imageSize) { _ in
-                top.draw(
-                    at: NSPoint(x: 0, y: lineHeight),
-                    withAttributes: attributes
-                )
-                bottom.draw(
-                    at: NSPoint(x: 0, y: 0),
-                    withAttributes: attributes
-                )
-                return true
-            }
+    /// Shared two-row geometry: 10pt per row, 20pt total, rasterized at native scale.
+    private func twoLineStatusImage(
+        top: String,
+        bottom: String,
+        font: NSFont,
+        symbolName: String? = nil
+    ) -> NSImage {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.black
+        ]
+        let topText = top as NSString
+        let bottomText = bottom as NSString
+        let topWidth = topText.size(withAttributes: attributes).width
+        let bottomWidth = bottomText.size(withAttributes: attributes).width
+        let textWidth = ceil(max(topWidth, bottomWidth))
+        let iconSize = NSSize(width: 13, height: 13)
+        let textX: CGFloat = symbolName == nil ? 0 : iconSize.width + 3
+        let lineHeight: CGFloat = 10
+        let imageSize = NSSize(width: textX + textWidth, height: lineHeight * 2)
+        let symbol = symbolName.flatMap {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        }
+
+        return templateImage(size: imageSize) { _ in
+            symbol?.draw(
+                in: NSRect(
+                    x: 0,
+                    y: (imageSize.height - iconSize.height) / 2,
+                    width: iconSize.width,
+                    height: iconSize.height
+                ),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1,
+                respectFlipped: false,
+                hints: nil
+            )
+            topText.draw(
+                at: NSPoint(x: textX + textWidth - topWidth, y: lineHeight),
+                withAttributes: attributes
+            )
+            bottomText.draw(
+                at: NSPoint(x: textX + textWidth - bottomWidth, y: 0),
+                withAttributes: attributes
+            )
+            return true
         }
     }
 
@@ -909,7 +898,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let text: String
         switch metric {
         case .cpu:
-            text = "100%  100%"
+            text = "100%"
         case .memory, .disk:
             text = "100%"
         case .network:
