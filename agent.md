@@ -169,3 +169,8 @@
 - `swift package clean && swift build`、`swift build -c release`、`scripts/build-app.sh release`、`codesign --verify --deep --strict build/StatsBar.app` 和 `git diff --check` 全部通过，编译日志无 warning。
 - 独立临时 harness 注入测试数据离屏渲染深浅色设置页/弹窗和空状态；设置页与 HEAD 旧实现的 PNG 在深浅色下分别 SHA-256 完全一致。弹窗双窗口额度、5 条会话、Top 4 的 40/30/20/10% 占比及两张等高汇总卡排版已看图核对；图片位于忽略目录 `build/verification/token-popover-style/`，无调试代码进入项目。
 - 应用构建未遇到错误；临时渲染 fixture 曾触发 Swift 表达式类型检查超时，拆开构造后通过。原生 UI 工具报 `Sky Computer Use native pipe closed before response`；ImageRenderer 不支持原生开关渲染，真实窗口观感、Reset 走字、按钮跳转、真实数据和统一启动方式 idle CPU 对比仍待用户测试。
+
+## 2026-10-11 更新应用图标
+
+- 按用户补充要求，将工作区中的 `Resources/icon001.png` 新应用图标提交到 `main`，与此前保留的 UI 改动分开提交。
+- PNG 为 1024×1024 RGBA；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict build/StatsBar.app` 通过，`git diff --check` 通过。
