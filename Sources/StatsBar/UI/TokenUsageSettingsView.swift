@@ -101,9 +101,9 @@ struct TokenUsageSettingsView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
-                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -111,8 +111,8 @@ struct TokenUsageSettingsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 let parts = TokenFormatting.tokensParts(summary.total.counts.total)
                 Text(parts.value + parts.unit)
-                    .animatedNumber(parts.value + parts.unit)
                     .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                    .animatedNumber(parts.value + parts.unit)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text("tokens")
@@ -137,9 +137,9 @@ struct TokenUsageSettingsView: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
-                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .fontWeight(.semibold)
                     .monospacedDigit()
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
             }
             .font(.system(size: 11))
         }
@@ -162,9 +162,9 @@ struct TokenUsageSettingsView: View {
                     .fontWeight(.medium)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.tokens(counts.total))
-                    .animatedNumber(TokenFormatting.tokens(counts.total))
                     .fontWeight(.semibold)
                     .monospacedDigit()
+                    .animatedNumber(TokenFormatting.tokens(counts.total))
             }
             .font(.system(size: 11))
             HStack(spacing: 5) {
@@ -178,11 +178,15 @@ struct TokenUsageSettingsView: View {
     }
 
     private func smallCount(_ title: String, _ count: Int) -> some View {
-        Text("\(title) \(TokenFormatting.compactStatusTokens(Int64(count)))")
-            .animatedNumber("\(title) \(TokenFormatting.compactStatusTokens(Int64(count)))")
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 2) {
+            Text(title)
+            Text(TokenFormatting.compactStatusTokens(Int64(count)))
+                .monospacedDigit()
+                .animatedNumber(TokenFormatting.compactStatusTokens(Int64(count)))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func displayedGroups(in summary: TokenRangeSummary) -> [TokenProviderGroup] {
@@ -248,10 +252,14 @@ struct TokenUsageSettingsView: View {
                 HStack(spacing: 4) {
                     Text("近一年 ·")
                         .foregroundStyle(.secondary)
-                    Text("连续 \(activity.streakDays) 天")
-                        .animatedNumber("连续 \(activity.streakDays) 天")
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.accentColor)
+                    HStack(spacing: 2) {
+                        Text("连续")
+                        Text("\(activity.streakDays)")
+                            .animatedNumber("\(activity.streakDays)")
+                        Text("天")
+                    }
+                    .fontWeight(.medium)
+                    .foregroundStyle(Color.accentColor)
                 }
                 .font(.system(size: 11))
                 .monospacedDigit()
@@ -260,8 +268,7 @@ struct TokenUsageSettingsView: View {
             TokenActivityHeatmapGrid(activity: activity)
 
             HStack(alignment: .center, spacing: 12) {
-                Text(activityFooter(activity))
-                    .animatedNumber(activityFooter(activity))
+                activityFooter(activity)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -276,11 +283,24 @@ struct TokenUsageSettingsView: View {
         .tokenUsageCard(accent: Color.accentColor)
     }
 
-    private func activityFooter(_ activity: TokenUsageActivity) -> String {
-        let peak = activity.peakDay.map {
-            "\(TokenFormatting.tokens($0.total))（\(TokenFormatting.dayLabel($0.date))）"
-        } ?? "—"
-        return "近一年 \(TokenFormatting.tokens(activity.yearTotal)) · 活跃 \(activity.activeDays) 天 · 峰值 \(peak)"
+    private func activityFooter(_ activity: TokenUsageActivity) -> some View {
+        let peak = activity.peakDay.map { TokenFormatting.tokens($0.total) } ?? "—"
+        let peakDate = activity.peakDay.map { "（\(TokenFormatting.dayLabel($0.date))）" } ?? ""
+        return HStack(spacing: 3) {
+            Text("近一年")
+            Text(TokenFormatting.tokens(activity.yearTotal))
+                .monospacedDigit()
+                .animatedNumber(TokenFormatting.tokens(activity.yearTotal))
+            Text("· 活跃")
+            Text("\(activity.activeDays)")
+                .monospacedDigit()
+                .animatedNumber("\(activity.activeDays)")
+            Text("天 · 峰值")
+            Text(peak)
+                .monospacedDigit()
+                .animatedNumber(peak)
+            Text(peakDate)
+        }
     }
 
     private var activityLegend: some View {
@@ -340,9 +360,13 @@ struct TokenUsageSettingsView: View {
                 Text(titleText)
                     .font(.system(size: 11, weight: .semibold))
                 Spacer(minLength: 4)
-                Text("\(TokenFormatting.usedPercent(remaining)) 剩余")
-                    .animatedNumber("\(TokenFormatting.usedPercent(remaining)) 剩余")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                HStack(spacing: 3) {
+                    Text(TokenFormatting.usedPercent(remaining))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .animatedNumber(TokenFormatting.usedPercent(remaining))
+                    Text("剩余")
+                        .font(.system(size: 10, weight: .semibold))
+                }
             }
             quotaBar(remaining: remaining)
             if let resetsAt = window.resetsAt {
@@ -399,8 +423,8 @@ struct TokenUsageSettingsView: View {
                     .help(model.model)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.tokens(model.counts.total))
-                    .animatedNumber(TokenFormatting.tokens(model.counts.total))
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .animatedNumber(TokenFormatting.tokens(model.counts.total))
                     .lineLimit(1)
             }
             HStack(spacing: 8) {
@@ -415,9 +439,9 @@ struct TokenUsageSettingsView: View {
                 }
                 .frame(height: 4)
                 Text(TokenFormatting.cost(model.estimatedCost))
-                    .animatedNumber(TokenFormatting.cost(model.estimatedCost))
                     .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(TokenFormatting.cost(model.estimatedCost))
                     .frame(width: 56, alignment: .trailing)
             }
         }

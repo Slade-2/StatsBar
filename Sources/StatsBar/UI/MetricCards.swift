@@ -418,15 +418,15 @@ struct DashboardDetailRow: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
-                .animatedNumber(value)
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .animatedNumber(value)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if let suffix {
                 Text(suffix)
-                    .animatedNumber(suffix)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                    .animatedNumber(suffix)
                     .lineLimit(1)
             }
         }

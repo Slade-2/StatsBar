@@ -70,9 +70,13 @@ struct TokensStatusPopoverView: View {
                 Text(windowTitle(window.windowMinutes))
                     .font(.system(size: 11, weight: .semibold))
                 Spacer(minLength: 4)
-                Text("\(TokenFormatting.usedPercent(remaining)) 剩余")
-                    .animatedNumber("\(TokenFormatting.usedPercent(remaining)) 剩余")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                HStack(spacing: 3) {
+                    Text(TokenFormatting.usedPercent(remaining))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .animatedNumber(TokenFormatting.usedPercent(remaining))
+                    Text("剩余")
+                        .font(.system(size: 11, weight: .semibold))
+                }
             }
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -115,16 +119,16 @@ struct TokensStatusPopoverView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 4)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
-                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
-                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
                     .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text("tokens")
@@ -149,10 +153,10 @@ struct TokensStatusPopoverView: View {
                 }.count
                 if running > 0 {
                     Text("\(running) 个运行中")
-                        .animatedNumber("\(running) 个运行中")
                         .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Color(red: 48.0 / 255, green: 209.0 / 255, blue: 88.0 / 255))
+                        .animatedNumber("\(running) 个运行中")
                 }
             }
             if tokenUsage.recentSessions.isEmpty {
@@ -188,8 +192,8 @@ struct TokensStatusPopoverView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.compactStatusTokens(session.totalTokens))
-                    .animatedNumber(TokenFormatting.compactStatusTokens(session.totalTokens))
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .animatedNumber(TokenFormatting.compactStatusTokens(session.totalTokens))
                     .lineLimit(1)
             }
             Text("\(session.model.isEmpty ? "未知模型" : session.model) · \(relativeTime(session.lastEventAt, now: now))")
@@ -238,8 +242,8 @@ struct TokensStatusPopoverView: View {
                     .help(model.model)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
-                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .animatedNumber(TokenFormatting.compactStatusTokens(Int64(model.counts.total)))
                     .lineLimit(1)
             }
             HStack(spacing: 8) {
@@ -254,9 +258,9 @@ struct TokensStatusPopoverView: View {
                 }
                 .frame(height: 4)
                 Text(percentage)
-                    .animatedNumber(percentage)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .animatedNumber(percentage)
                     .frame(width: 34, alignment: .trailing)
             }
         }

@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// Value-scoped transitions: SwiftUI schedules frames only while a value changes.
-private struct NumericValueTransition: ViewModifier {
+private struct NumericValueTransition: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let text: Text
     let value: String
 
-    func body(content: Content) -> some View {
-        content
+    var body: some View {
+        text
             .contentTransition(reduceMotion ? .identity : .numericText())
             .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: value)
             .transaction { transaction in
@@ -28,11 +29,14 @@ private struct BarValueTransition: ViewModifier {
     }
 }
 
-extension View {
+// Keep the numeric content transition on a concrete Text, after its text styling.
+extension Text {
     func animatedNumber(_ displayedValue: String) -> some View {
-        modifier(NumericValueTransition(value: displayedValue))
+        NumericValueTransition(text: self, value: displayedValue)
     }
+}
 
+extension View {
     func animatedBar(_ fraction: Double) -> some View {
         modifier(BarValueTransition(value: fraction))
     }

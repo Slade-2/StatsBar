@@ -208,3 +208,10 @@
 - 原历史卡 ID、可见性与排序保留，渲染替换为共享实时卡，设置卡片标题同步为实时指标；旧 HistoryOverviewCard 保留为已有代码，但详情与预览均不再实例化长时段曲线。底部工具条不改。
 - 非曲线卡容器及 CPU/GPU 圆环改用同一 dashboardCardBackground（16pt、填充/描边/顶部渐变）；进程、核心、内存分类功能保留。
 - swift build 通过无 warning；运行布局、hover 与最终 clean/release 验证将在本轮交付前执行。实现阶段未遇到编译错误。
+
+## 2026-10-11 跟进修复：Tokens 数字 Text
+
+- 核对确认上一轮 Tokens 设置页与弹窗已有 animatedNumber/animatedBar 调用，缺少实际过渡帧验证，不能将问题描述简单视为缺调用。
+- 将 NumericValueTransition 从作用于 opaque ViewModifier.Content 改成直接渲染具体 Text 的 View，animatedNumber 仅提供给 Text；调用移到字体/字重/颜色等 Text 样式之后、布局修饰器之前，确保 contentTransition 在数字 Text 上。共用原有 0.4 秒 easeOut 与减少动态效果门控，不增加计时器。
+- 设置页输入/输出/缓存、额度及活动页脚统计改为独立数字 Text，说明和日期不参与翻位；设置页汇总/模型、弹窗 tile/会话/模型/占比继续复用同一套方法，条形保留 0.3 秒过渡。ForEach 继续使用 provider、sessionID、provider+model 的稳定身份，未引入按数值重建的 id。
+- swift build 通过无 warning。真实刷新及过渡帧观察将在统一运行验证阶段进行；此时尚不将修饰器接入等同于动画验收通过。
