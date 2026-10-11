@@ -689,10 +689,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func cpuStatusImage(cpu: String, gpu: String) -> NSImage {
         cachedStatusImage(for: .cpu, key: "\(cpu)|\(gpu)") {
-            twoLineStatusImage(
+            let font = statusFont(for: .cpu)
+            // Include the complete font line box and 1pt above/below each row.
+            let lineHeight = ceil(font.ascender - font.descender + font.leading) + 2
+            return twoLineStatusImage(
                 top: paddedStatusPercentage(cpu),
                 bottom: paddedStatusPercentage(gpu),
-                font: statusFont(for: .cpu),
+                font: font,
+                lineHeight: lineHeight,
+                textPadding: 1,
                 symbolName: MonitorMetric.cpu.symbolName
             )
         }
@@ -703,16 +708,19 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             twoLineStatusImage(
                 top: "↑\(upload)",
                 bottom: "↓\(download)",
-                font: statusFont(for: .network)
+                font: statusFont(for: .network),
+                lineHeight: 10
             )
         }
     }
 
-    /// Shared two-row geometry: 10pt per row, 20pt total, rasterized at native scale.
+    /// Rasterize both rows with explicit line boxes; retain the network's compact geometry.
     private func twoLineStatusImage(
         top: String,
         bottom: String,
         font: NSFont,
+        lineHeight: CGFloat,
+        textPadding: CGFloat = 0,
         symbolName: String? = nil
     ) -> NSImage {
         let attributes: [NSAttributedString.Key: Any] = [
@@ -726,8 +734,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let textWidth = ceil(max(topWidth, bottomWidth))
         let iconSize = NSSize(width: 13, height: 13)
         let textX: CGFloat = symbolName == nil ? 0 : iconSize.width + 3
-        let lineHeight: CGFloat = 10
-        let imageSize = NSSize(width: textX + textWidth, height: lineHeight * 2)
+        let imageSize = NSSize(
+            width: textX + textWidth + textPadding,
+            height: lineHeight * 2
+        )
         let symbol = symbolName.flatMap {
             NSImage(systemSymbolName: $0, accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
@@ -748,11 +758,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 hints: nil
             )
             topText.draw(
-                at: NSPoint(x: textX + textWidth - topWidth, y: lineHeight),
+                at: NSPoint(x: textX + textWidth - topWidth, y: lineHeight + textPadding),
                 withAttributes: attributes
             )
             bottomText.draw(
-                at: NSPoint(x: textX + textWidth - bottomWidth, y: 0),
+                at: NSPoint(x: textX + textWidth - bottomWidth, y: textPadding),
                 withAttributes: attributes
             )
             return true
@@ -906,7 +916,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         return 13 + 3 + ceil(
             (text as NSString).size(withAttributes: [.font: font]).width
-        )
+        ) + (metric == .cpu ? 1 : 0)
     }
 
     /// Leading pad that is exactly as wide as a digit, so one- and two-digit

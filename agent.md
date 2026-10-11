@@ -254,3 +254,12 @@
 - 临时 harness 曾因 SensorUsage 缺 fanRPM 编译失败、Timer closure 触发 MainActor warning，补 nil 参数并切回 MainActor 后副本构建通过；测试修改均在 ignored build 中。基线打包首次指定尚不存在的工作目录，创建目录后修正；重启副本遇到旧进程退出中的 -600，进程结束后重新 open 成功。产品代码未遇到编译错误。
 - 最新 origin/main 96ed604 独立 archive/release 打包，两个版本均仅一个 StatsBar 实例、同 open .app 启动、无设置/弹窗、预热 10 秒，各测 3×20 秒进程累计 CPU 时间：main 3.947/5.148/4.248%（均值 4.448%），本分支 3.548/3.898/4.248%（均值 3.898%）。未见空闲 CPU 回退；短时样本不证明长期严格一致。日志在 build/hardware-idle-main.log、build/hardware-idle-branch.log。
 - 三主题按宽度 / 圆环动画 / 状态栏布局各提交一次；保留当前 codex/pricing-spacing-anim，不推送、不合并。最新 build/StatsBar.app 已通过 open 启动，供用户测试。验证进度与边界记于 ignored build/hardware-fixes-progress.md、build/hardware-verification-notes.md。
+
+## 2026-10-11 跟进修复：两行百分号削顶
+
+- 继续 codex/pricing-spacing-anim，定位根因：CPU/GPU 的 11pt 字体完整行高约 12.96pt，共享绘制固定为 10pt，两个文字行重叠且上行超出 20pt 画布；此前缩略图检查漏掉了百分号上沿。
+- CPU 每行改为 ceil(ascender − descender + leading) + 2，上下各留 1pt；继续 draw(at:) 绘制，右边额外留 1pt，首次最大宽度估算同步增加该 1pt。当前字体度量得到 15pt 行高、30pt 总高；图标保持垂直居中。网络仍传原 10pt 行高、零额外内边距，内存单行绘制不变。
+- 临时验证脚本仅存于 ignored build/verification/percent-clipping，直接提取修复前后真实绘图函数，生成 100% / 100% 模板图及 800% 放大对照：两个百分号四周完整；两行文字逐像素与 50pt 参考行高的完整字形匹配。内存 100% 与网络上下行的 PNG 字节分别与修复前完全一致。
+- CPU 满值模板由 49×20 变为 50×30pt；完整行高超过原菜单栏图像高度，实际菜单栏的缩放/字号观感尚需用户确认，未把模板图核对声称为真实菜单栏截图。验证图见 build/verification/percent-clipping/comparison-800.png。
+- 验证：clean debug build 及宽度估算调整后的增量 debug、release、scripts/build-app.sh release、codesign 严格校验、git diff --check 全通过，产品 0 warning / 0 error。实现及临时字形对比未遇到编译错误。单独追加修复提交，不推送、不合并，停在原分支等待测试。
+- 新 App 首次 open 与旧进程退出撞车，返回 -600；旧进程结束后重试 open 成功，新版本已运行供测试。
