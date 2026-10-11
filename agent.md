@@ -151,3 +151,12 @@
 - 原始 payload 核对：本机最新 GPT `gpt-6-luna` `rate_limits` primary 为 `used_percent=8.0`、`window_minutes=43200`、`resets_at=1794287210`，secondary 缺省。43200 分钟是 30 天窗口，约 719 小时的剩余时间本身合理，原问题是固定显示 Session 标签及小时格式；改为 Monthly 标签与 d+h。原始事件位于 `rollout-2026-10-11T01-06-29-01a1295a-f4d3-7803-96e3-37a37705ffa4.jsonl`。
 - 首次编译过程中修正标题解析文件的编译问题；当前 clean debug/release 构建、app release 打包、codesign 校验及 `git diff --check` 均通过且无编译警告。
 - 待用户本地确认真实 UI 密度/不透明背景、三条会话标题和旧标题迁移、m/h/d 倒计时、5 分钟运行态、开关联动、图标与页面数值及 idle CPU；本轮未重启正在运行的旧实例，未对生产 history.db 执行升级验证。
+
+## 2026-10-11 Tokens 用量卡片页
+
+- 按用户流程继续在 `codex/token-popover-ui` 开发，弹窗修复保持为上一条独立提交；本轮变更将单独提交，不推送、不建 PR、不合并。
+- `TokenUsageSettingsView` 改为仪表盘风格卡片布局：整宽开关/柱状图/活动/数据来源卡，今日/近 7 天/近 30 天汇总卡，按宽度换行的 ChatGPT 额度与模型明细卡；沿用现有 summary、费用、模型及日柱图数据口径。
+- 30 天柱状图改用 DeepSeek 黄、ChatGPT 青绿、其他灰的自定义图例，并补上日期、分组量、日总量 hover；provider 的用户界面标题统一为 ChatGPT，内部 `.gpt` key 和模型名不变。
+- `HistoryStore` 新增只读 `GROUP BY day` 总量查询；快照生成 53×7 日格，按近一年日总量 P99 分档，计算年度总量、活跃天数、单日峰值和完整历史连续天数。无新增定时器或写入/保留策略。
+- clean debug/release 构建、`scripts/build-app.sh release`、`codesign --verify --deep --strict`、`git diff --check` 和 UI 裸 `GPT` 文案搜索均通过，无编译警告。构建未遇到错误。
+- 待用户抽查汇总与数据库、柱图堆叠/hover、热力图颜色/连续天数/月标，以及真实窗口深浅色观感和滚动；未运行应用做手工交互点验。保留开始工作前已有的 `Resources/icon001.png` 工作区修改，不纳入本轮提交。

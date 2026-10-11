@@ -377,7 +377,7 @@ struct DashboardView: View {
 }
 
 /// Dashboard card for the Tokens feature: today's total across all groups
-/// (DeepSeek + GPT + 其他), the per-group split with the GPT quota remainder,
+/// (DeepSeek + ChatGPT + 其他), the per-group split with the ChatGPT quota remainder,
 /// the estimated cost and the 14-day stacked bars. Rendered only while
 /// `tokenUsageEnabled` is on.
 struct DashboardTokensCard: View {
@@ -407,7 +407,7 @@ struct DashboardTokensCard: View {
                             value: TokenFormatting.tokens(deepseek.total)
                         )
                         DashboardDetailRow(
-                            label: "GPT",
+                            label: "ChatGPT",
                             value: TokenFormatting.tokens(gpt.total),
                             suffix: gptQuotaSuffix
                         )

@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// Main-thread facade over the log scanner: owns the 60 second cadence, the
-/// enable/disable gate, the published snapshot and the persistent GPT
+/// enable/disable gate, the published snapshot and the persistent ChatGPT
 /// rate-limit snapshot. All parsing happens on the scanner's utility queue;
 /// results are applied on the main thread.
 @MainActor
@@ -111,6 +111,7 @@ final class TokenUsageStore: ObservableObject {
         )
         snapshot = TokenUsageSnapshot.build(
             dailyRows: historyStore.tokenUsageDailyRows(sinceDay: cutoff),
+            activityDailyTotals: historyStore.tokenUsageDailyTotals(),
             stats: historyStore.tokenScanStats(),
             rateLimit: rateLimit,
             now: now,
