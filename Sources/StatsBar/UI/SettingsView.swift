@@ -6,7 +6,7 @@ struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var tokenUsage: TokenUsageStore
-    @State private var selection: SettingsSection? = .dashboard
+    @ObservedObject var navigation: SettingsNavigationState
     @State private var isAddingWebItem = false
     @State private var webItemName = ""
     @State private var webItemURL = ""
@@ -16,7 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            SettingsSidebarView(selection: $selection)
+            SettingsSidebarView(selection: $navigation.selection)
             .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 200)
         } detail: {
             ScrollView {
@@ -32,7 +32,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch selection ?? .dashboard {
+        switch navigation.selection ?? .dashboard {
         case .dashboard:
             DashboardView(
                 monitor: monitor,
@@ -544,6 +544,11 @@ struct SettingsSidebarView: View {
         Label(section.title, systemImage: section.symbolName)
             .tag(section)
     }
+}
+
+@MainActor
+final class SettingsNavigationState: ObservableObject {
+    @Published var selection: SettingsSection? = .dashboard
 }
 
 enum SettingsSection: String, Identifiable {

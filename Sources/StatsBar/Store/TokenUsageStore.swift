@@ -9,12 +9,13 @@ import Foundation
 final class TokenUsageStore: ObservableObject {
     @Published private(set) var snapshot = TokenUsageSnapshot.empty
     @Published private(set) var rateLimit: RateLimitSnapshot?
+    @Published private(set) var recentSessions: [TokenSessionRow] = []
     @Published private(set) var isScanning = false
     @Published private(set) var isEnabled = false
 
     static let scanInterval: TimeInterval = 60
     private static let rateLimitKey = "StatsBar.TokenRateLimitSnapshot"
-    private static let snapshotDays = 30
+    private static let snapshotDays = 32
 
     private let historyStore: HistoryStore
     private let scanner: TokenUsageScanner
@@ -115,6 +116,7 @@ final class TokenUsageStore: ObservableObject {
             now: now,
             calendar: calendar
         )
+        recentSessions = historyStore.tokenSessions(limit: 300)
     }
 
     private func startTimer() {

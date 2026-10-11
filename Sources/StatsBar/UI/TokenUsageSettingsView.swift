@@ -61,6 +61,13 @@ struct TokenUsageSettingsView: View {
                 )
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                HStack {
+                    Text("在状态栏显示 Tokens 图标")
+                    Spacer()
+                    Toggle("", isOn: binding(\.showTokensStatusItem))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
             }
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)

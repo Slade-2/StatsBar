@@ -134,3 +134,11 @@
 - 私人仓库 `Slade-2/StatsBar`，HTTPS，GitHub noreply 邮箱。
 - 功能分支 `codex/<name>`，本地测试 → PR → 合并；功能做完才合入 main。
 - 合并记录（均 `--no-ff`，已推送 origin/main）：dashboard `af29216`、polish `def73a1`、settings-regroup `17bc01d`、token-usage `a150cd7`。
+
+## 2026-10-11 Tokens 状态栏项
+
+- 从 `main` 创建 `codex/token-status-item`。新增第 5 个 Tokens 状态栏项和约 350pt 弹窗：额度剩余条与重置倒计时、今日/本月用量费用、最近 5 个会话、本月模型 Top 4，并可直接打开 Tokens 设置页。
+- `AppSettings` schema 升至 v6，新增默认开启的状态栏开关；总开关关闭时强制隐藏状态项。设置页两个开关继续使用 `.toggleStyle(.switch)`。
+- `history.db` 新增 `token_sessions` 表；扫描增量沿用日聚合 delta 同事务写入；已有扫描状态的老库由 utility 扫描队列流式回填，只更新会话表；重扫清理会话聚合；每轮扫描剪枝 90 天及 300 条上限。用户标题从首条 user message 规范空白并截断 60 字，缺失时使用会话时间标题。
+- 首次编译发现导航状态 optional binding、数值类型和方法声明错误，已修正；最终 clean debug/release build 与 app 打包无警告。
+- 验证：`swift package clean && swift build`、`swift build -c release`、`scripts/build-app.sh release`、`codesign --verify --deep --strict build/StatsBar.app`、`git diff --check` 均通过。尚未人工点验状态栏交互、设置开关、真实会话计数和空闲 CPU 对比；本应用的状态栏 UI 自动化受限。

@@ -7,6 +7,7 @@ enum CodexLogRecord {
     case sessionMeta(provider: String?)
     case turnContext(model: String?)
     case tokenCount(usage: TokenUsageVector, rateLimits: ParsedRateLimits?, timestamp: Date?)
+    case userMessage(String)
 }
 
 /// Rate-limit windows as parsed, before a capture timestamp is attached.
@@ -36,6 +37,10 @@ enum CodexLogParser {
             return .turnContext(model: envelope.payload?.model)
 
         case "event_msg":
+            if envelope.payload?.type == "user_message",
+               let text = envelope.payload?.messageText {
+                return .userMessage(text)
+            }
             guard envelope.payload?.type == "token_count",
                   let usage = envelope.payload?.info?.totalTokenUsage else {
                 return nil
@@ -51,6 +56,14 @@ enum CodexLogParser {
                 rateLimits: parseRateLimits(envelope.payload?.rateLimits),
                 timestamp: parseTimestamp(envelope.timestamp)
             )
+
+        case "response_item":
+            guard envelope.payload?.type == "message",
+                  envelope.payload?.role == "user",
+                  let text = envelope.payload?.messageText else {
+                return nil
+            }
+            return .userMessage(text)
 
         default:
             return nil
@@ -163,6 +176,9 @@ private struct Envelope: Decodable {
         let model: String?
         let info: Info?
         let rateLimits: RateLimits?
+        let role: String?
+        let content: [ContentItem]?
+        let message: String?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -170,6 +186,23 @@ private struct Envelope: Decodable {
             case info
             case modelProvider = "model_provider"
             case rateLimits = "rate_limits"
+            case role
+            case content
+            case message
+        }
+
+        var messageText: String? {
+            let parts = (content ?? []).compactMap(\.text)
+            let combined = ([message].compactMap { $0 } + parts).joined(separator: " ")
+            let normalized = combined
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return normalized.isEmpty ? nil : String(normalized.prefix(60))
+        }
+
+        struct ContentItem: Decodable {
+            let type: String?
+            let text: String?
         }
 
         struct Info: Decodable {

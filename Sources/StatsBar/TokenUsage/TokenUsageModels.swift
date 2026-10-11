@@ -205,6 +205,28 @@ struct TokenUsageDailyRow {
     var costUSD: Double = 0
 }
 
+struct TokenSessionRecord {
+    var sessionID: String
+    var provider: String
+    var model: String
+    var title: String
+    var totalTokens: Int64
+    var firstEventAt: Date
+    var lastEventAt: Date
+}
+
+struct TokenSessionRow: Identifiable {
+    var sessionID: String
+    var provider: String
+    var model: String
+    var title: String
+    var totalTokens: Int64
+    var firstEventAt: Date
+    var lastEventAt: Date
+
+    var id: String { sessionID }
+}
+
 struct TokenUsageScanStats: Equatable {
     var fileCount = 0
     var filesWithUsage = 0
@@ -259,9 +281,11 @@ struct TokenUsageSnapshot {
     var today = TokenRangeSummary()
     var last7Days = TokenRangeSummary()
     var last30Days = TokenRangeSummary()
+    var monthToDate = TokenRangeSummary()
     var days14: [TokenDayUsage] = []
     var days30: [TokenDayUsage] = []
     var models30: [TokenModelUsage] = []
+    var modelsMonth: [TokenModelUsage] = []
     var stats = TokenUsageScanStats.empty
     var rateLimit: RateLimitSnapshot?
 
@@ -290,9 +314,16 @@ struct TokenUsageSnapshot {
         snapshot.today = summary(rows: dailyRows.filter { $0.day == todayDay })
         snapshot.last7Days = summary(rows: dailyRows.filter { $0.day >= start7 })
         snapshot.last30Days = summary(rows: dailyRows.filter { $0.day >= start30 })
+        let monthStart = TokenUsageDay.string(
+            from: calendar.dateInterval(of: .month, for: now)?.start ?? now,
+            calendar: calendar
+        )
+        let monthRows = dailyRows.filter { $0.day >= monthStart }
+        snapshot.monthToDate = summary(rows: monthRows)
         snapshot.days14 = daySeries(dailyRows: dailyRows, days: 14, now: now, calendar: calendar)
         snapshot.days30 = daySeries(dailyRows: dailyRows, days: 30, now: now, calendar: calendar)
         snapshot.models30 = modelRows(rows: dailyRows.filter { $0.day >= start30 })
+        snapshot.modelsMonth = modelRowsByModel(rows: monthRows)
         return snapshot
     }
 
@@ -328,6 +359,29 @@ struct TokenUsageSnapshot {
             byKey[key] = usage
         }
         return byKey.values.sorted {
+            if $0.counts.total != $1.counts.total {
+                return $0.counts.total > $1.counts.total
+            }
+            return $0.model < $1.model
+        }
+    }
+
+    private static func modelRowsByModel(rows: [TokenUsageDailyRow]) -> [TokenModelUsage] {
+        var byModel: [String: TokenModelUsage] = [:]
+        for row in rows {
+            var usage = byModel[row.model] ?? TokenModelUsage(
+                provider: row.provider,
+                model: row.model,
+                counts: .zero,
+                estimatedCost: nil
+            )
+            usage.counts += row.counts
+            if TokenPricing.entry(for: row.model) != nil {
+                usage.estimatedCost = (usage.estimatedCost ?? 0) + row.costUSD
+            }
+            byModel[row.model] = usage
+        }
+        return byModel.values.sorted {
             if $0.counts.total != $1.counts.total {
                 return $0.counts.total > $1.counts.total
             }
@@ -387,6 +441,25 @@ enum TokenUsageDay {
 /// Token/cost/date formatting shared by the dashboard card and the settings
 /// page. Called from the main thread only.
 enum TokenFormatting {
+    static func compactStatusTokens(_ value: Int64) -> String {
+        guard value >= 1_000 else { return "\(max(0, value))" }
+        let divisor: Double
+        let suffix: String
+        if value >= 999_950_000 {
+            divisor = 1_000_000_000
+            suffix = "B"
+        } else if value >= 999_950 {
+            divisor = 1_000_000
+            suffix = "M"
+        } else {
+            divisor = 1_000
+            suffix = "K"
+        }
+        let amount = Double(value) / divisor
+        let formatted = String(format: "%.1f", amount)
+        return (formatted.hasSuffix(".0") ? String(formatted.dropLast(2)) : formatted) + suffix
+    }
+
     static func tokens(_ value: Int) -> String {
         let parts = tokensParts(value)
         return parts.value + parts.unit
