@@ -27,6 +27,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var tokenStatusImageKey: String?
     private var measuredTokensStatusWidth: CGFloat?
     private var outsideClickLocalMonitor: Any?
+    private var outsideClickGlobalMonitor: Any?
+    private var presentations: [ObjectIdentifier: PopoverPresentation] = [:]
+    private var closingPopover: NSPopover?
+    private var pendingClose: DispatchWorkItem?
+    private var afterClose: (() -> Void)?
     private weak var currentPopoverWindow: NSWindow?
 
     private static let outsideClickEvents: NSEvent.EventTypeMask = [
@@ -110,10 +115,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             let extraSpacing = metric == metrics.last && tokensStatusItem == nil ? 0 : spacing
             statusItems[metric]?.length = statusContentWidth(for: metric) + CGFloat(extraSpacing)
         }
-        tokensStatusItem?.length = tokensStatusContentWidth()
+        tokensStatusItem?.length = tokensStatusLength(spacing: spacing)
     }
 
     private func rebuildStatusItems(using settings: AppSettings) {
+        closeCurrentPopover(animated: false)
         stopDetailSampling()
         currentPopoverMetric = nil
         popoverState.visibleMetric = nil
@@ -149,9 +155,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItems[metric] = statusItem
         }
         if showsTokensItem {
-            tokensStatusItem = makeTokensStatusItem(
-                extraSpacing: 0
-            )
+            tokensStatusItem = makeTokensStatusItem()
             if let button = tokensStatusItem?.button {
                 button.toolTip = "StatsBar Tokens 用量"
             }
@@ -190,9 +194,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return statusItem
     }
 
-    private func makeTokensStatusItem(extraSpacing: Double) -> NSStatusItem {
+    private func makeTokensStatusItem() -> NSStatusItem {
         let statusItem = NSStatusBar.system.statusItem(
-            withLength: tokensStatusContentWidth() + CGFloat(extraSpacing)
+            withLength: tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
         )
         guard let button = statusItem.button else { return statusItem }
         button.target = self
@@ -221,8 +225,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func makePopover(for metric: MonitorMetric) -> NSPopover {
         let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
+        popover.behavior = .applicationDefined
+        popover.animates = false
         popover.delegate = self
 
         let rootView = MetricDetailView(
@@ -230,12 +234,18 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             popoverState: popoverState,
             settingsStore: settingsStore,
             metric: metric,
-            openSettings: openSettings,
-            quit: {
-                NSApplication.shared.terminate(nil)
+            openSettings: { [weak self] in
+                self?.openSettingsFromMenu()
+            },
+            quit: { [weak self] in
+                self?.quitFromMenu()
             }
         )
-        let hostingController = NSHostingController(rootView: rootView)
+        let presentation = PopoverPresentation()
+        presentations[ObjectIdentifier(popover)] = presentation
+        let hostingController = NSHostingController(
+            rootView: PopoverEntrance(presentation: presentation) { rootView }
+        )
         hostingController.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hostingController
         return popover
@@ -243,14 +253,21 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func makeTokensPopover() -> NSPopover {
         let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
+        popover.behavior = .applicationDefined
+        popover.animates = false
         popover.delegate = self
         let rootView = TokensStatusPopoverView(
             tokenUsage: tokenUsage,
-            openTokensUsageSettings: openTokenUsageSettings
+            openTokensUsageSettings: { [weak self] in
+                guard let self else { return }
+                self.closeCurrentPopover(completion: self.openTokenUsageSettings)
+            }
         )
-        let hostingController = NSHostingController(rootView: rootView)
+        let presentation = PopoverPresentation()
+        presentations[ObjectIdentifier(popover)] = presentation
+        let hostingController = NSHostingController(
+            rootView: PopoverEntrance(presentation: presentation) { rootView }
+        )
         hostingController.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hostingController
         return popover
@@ -279,25 +296,16 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         relativeTo button: NSStatusBarButton
     ) {
         if let popover = popovers[metric], popover.isShown {
-            popover.performClose(nil)
+            closeCurrentPopover(animated: closingPopover == nil)
             return
         }
-
-        if let currentPopoverMetric,
-           let currentPopover = popovers[currentPopoverMetric],
-           currentPopover.isShown {
-            currentPopover.performClose(nil)
-            popovers[currentPopoverMetric] = nil
-            self.currentPopoverMetric = nil
-            popoverState.visibleMetric = nil
-            stopDetailSampling()
+        closeCurrentPopover { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.presentPopover(for: metric, relativeTo: button)
         }
-        if tokensPopover?.isShown == true {
-            tokensPopover?.performClose(nil)
-            tokensPopover = nil
-            isTokensPopoverCurrent = false
-        }
+    }
 
+    private func presentPopover(for metric: MonitorMetric, relativeTo button: NSStatusBarButton) {
         let popover = makePopover(for: metric)
         popovers[metric] = popover
         self.currentPopoverMetric = metric
@@ -316,18 +324,16 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func toggleTokensPopover(relativeTo button: NSStatusBarButton) {
         if let tokensPopover, tokensPopover.isShown {
-            tokensPopover.performClose(nil)
+            closeCurrentPopover(animated: closingPopover == nil)
             return
         }
-        if let currentPopoverMetric,
-           let currentPopover = popovers[currentPopoverMetric],
-           currentPopover.isShown {
-            currentPopover.performClose(nil)
-            popovers[currentPopoverMetric] = nil
-            self.currentPopoverMetric = nil
-            popoverState.visibleMetric = nil
-            stopDetailSampling()
+        closeCurrentPopover { [weak self, weak button] in
+            guard let self, let button else { return }
+            self.presentTokensPopover(relativeTo: button)
         }
+    }
+
+    private func presentTokensPopover(relativeTo button: NSStatusBarButton) {
         let popover = makeTokensPopover()
         tokensPopover = popover
         currentPopoverMetric = nil
@@ -347,12 +353,22 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         currentPopoverWindow = popover.contentViewController?.view.window
 
         outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: Self.outsideClickEvents
+            matching: Self.outsideClickEvents.union(.keyDown)
         ) { [weak self] event in
-            if event.window != nil {
+            if event.type == .keyDown {
+                if event.keyCode == 53, event.window === self?.currentPopoverWindow {
+                    self?.closeCurrentPopover()
+                    return nil
+                }
+            } else if event.window != nil {
                 self?.handleOutsideClick(event)
             }
             return event
+        }
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: Self.outsideClickEvents
+        ) { [weak self] _ in
+            self?.closeCurrentPopover()
         }
     }
 
@@ -375,27 +391,71 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             .localizedCaseInsensitiveContains("Menu")
     }
 
-    private func closeCurrentPopover() {
-        if isTokensPopoverCurrent, let tokensPopover, tokensPopover.isShown {
-            removeOutsideClickMonitor()
-            tokensPopover.performClose(nil)
-            return
-        }
-        guard let metric = currentPopoverMetric,
-              let popover = popovers[metric],
-              popover.isShown else {
-            removeOutsideClickMonitor()
-            return
-        }
+    private var currentPopover: NSPopover? {
+        if isTokensPopoverCurrent { return tokensPopover }
+        return currentPopoverMetric.flatMap { popovers[$0] }
+    }
 
-        removeOutsideClickMonitor()
-        popover.performClose(nil)
+    /// All dismissal routes share one content animation. Explicit toggles or
+    /// actions can finish an in-flight close and replace its pending action.
+    private func closeCurrentPopover(animated: Bool = true, completion: (() -> Void)? = nil) {
+        if closingPopover != nil {
+            // Duplicate outside-click / resign-active notifications must not
+            // shorten the animation. Explicit toggles/actions can finish it.
+            if !animated || completion != nil {
+                afterClose = completion
+                finishClosingPopover()
+            }
+            return
+        }
+        guard let popover = currentPopover, popover.isShown else {
+            removeOutsideClickMonitor()
+            completion?()
+            return
+        }
+        closingPopover = popover
+        afterClose = completion
+        popover.animates = false
+        guard animated,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let presentation = presentations[ObjectIdentifier(popover)] else {
+            finishClosingPopover()
+            return
+        }
+        presentation.beginClosing()
+        let work = DispatchWorkItem { [weak self, weak popover] in
+            guard let self, let popover, self.closingPopover === popover else { return }
+            self.finishClosingPopover()
+        }
+        pendingClose = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + PopoverPresentation.closeDuration, execute: work)
+    }
+
+    private func finishClosingPopover() {
+        pendingClose?.cancel()
+        pendingClose = nil
+        guard let popover = closingPopover else { return }
+        let completion = afterClose
+        afterClose = nil
+        closingPopover = nil
+        popover.close()
+        completion?()
+    }
+
+    // Covers AppKit's cancelOperation / accessibility Cancel routes as well.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        closeCurrentPopover()
+        return false
     }
 
     private func removeOutsideClickMonitor() {
         if let outsideClickLocalMonitor {
             NSEvent.removeMonitor(outsideClickLocalMonitor)
             self.outsideClickLocalMonitor = nil
+        }
+        if let outsideClickGlobalMonitor {
+            NSEvent.removeMonitor(outsideClickGlobalMonitor)
+            self.outsideClickGlobalMonitor = nil
         }
         currentPopoverWindow = nil
     }
@@ -460,11 +520,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func openSettingsFromMenu() {
-        openSettings()
+        closeCurrentPopover(completion: openSettings)
     }
 
     @objc private func quitFromMenu() {
-        NSApplication.shared.terminate(nil)
+        closeCurrentPopover { NSApplication.shared.terminate(nil) }
     }
 
     private func updateStatusItems(with metrics: SystemMetrics) {
@@ -549,13 +609,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard let image = tokenStatusImage else { return }
         button.image = image
-        let contentWidth = measuredTokensStatusWidth ?? image.size.width
-        if abs(statusItem.length - contentWidth) > 0.5 {
-            statusItem.length = contentWidth
+        let length = tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
+        if abs(statusItem.length - length) > 0.5 {
+            statusItem.length = length
         }
         button.toolTip = "Tokens 今日 \(TokenFormatting.tokens(total))"
         button.setAccessibilityLabel("Tokens")
         button.setAccessibilityValue(TokenFormatting.tokens(total))
+    }
+
+    private func tokensStatusLength(spacing: Double) -> CGFloat {
+        tokensStatusContentWidth() + CGFloat(spacing)
     }
 
     private func tokensStatusContentWidth() -> CGFloat {
@@ -768,6 +832,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if let popover = notification.object as? NSPopover {
+            presentations[ObjectIdentifier(popover)] = nil
+            if closingPopover === popover {
+                pendingClose?.cancel()
+                pendingClose = nil
+                closingPopover = nil
+                let completion = afterClose
+                afterClose = nil
+                DispatchQueue.main.async { completion?() }
+            }
+        }
         removeOutsideClickMonitor()
 
         if let closedPopover = notification.object as? NSPopover,

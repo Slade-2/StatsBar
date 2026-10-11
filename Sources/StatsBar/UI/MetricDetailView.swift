@@ -33,7 +33,7 @@ struct MetricDetailView: View {
                     settingsStore: settingsStore,
                     metric: metric,
                     cardID: cardID,
-                    showsHistoryCharts: popoverState.visibleMetric == metric
+                    showsLiveCards: popoverState.visibleMetric == metric
                 )
             }
         }

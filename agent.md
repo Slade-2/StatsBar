@@ -174,3 +174,60 @@
 
 - 按用户补充要求，将工作区中的 `Resources/icon001.png` 新应用图标提交到 `main`，与此前保留的 UI 改动分开提交。
 - PNG 为 1024×1024 RGBA；`scripts/build-app.sh release` 与 `codesign --verify --deep --strict build/StatsBar.app` 通过，`git diff --check` 通过。
+
+## 2026-10-11 GPT 价格与历史重算（合并修复轮：价格提交）
+
+- 从最新 origin/main f47125c 新建 codex/pricing-spacing-anim；按价格 / 间距 / 动画分三提交，完成停在分支等待用户测试，不推送、不合并。
+- 按用户给定 2026-10-11 价表新增 13 个 GPT 前缀，全部先于 gpt-5；旧条目数值原样保留。注明 5.6 至少持续至 2026-11-21 的促销及标准价、短上下文与 cache write 简化。
+- createTokenSchema 后复用 BEGIN IMMEDIATE 事务：无 pricing_v2=1 时清三张数据/状态/会话表，再写标记，保留其余 metadata；手动重扫也保留价格版本，避免下一次启动再次清表。源日志与 UserDefaults 额度快照不修改。
+- 独立 Swift harness 使用真实 HistoryStore/Scanner 和冻结日志副本：53 条日聚合逐字段计数相同，共 1,275,696,745 tokens；迁移后状态为空，metadata 哨兵保留，重扫后再次初始化保留 149 个文件状态。Luna 524538/19316352/130717 tokens 手算 $0.31097582，Terra 322320/3020160/30008 手算 $1.608768，与库一致。无真实 5.6-sol，合成会话 1M/2M/3M 得 $64.80。验证产物在 build/verification/pricing-spacing-anim，未修改生产库。
+- clean debug build 已通过无 warning。临时 harness 首次编译缺 SensorUsage，补入与源码同结构的 fixture 后通过；无调试代码进入产品。
+
+## 2026-10-11 Tokens 状态项间距（合并修复轮：间距提交）
+
+- 创建、设置间距更新、今日数值变化三处共用 tokensStatusLength(spacing:)，统一内容宽 + iconSpacing；硬件项原有间距与绘制逻辑不动。
+- 实际 main 创建时 extraSpacing 也传 0，与需求背景不一致；按用户验收（12pt 且数值变动后不回缩）改为读取设置。已在 commentary 说明此判断。
+- 含该改动的 clean debug build 无 warning；源码核对三条路径均共用长度计算。真实状态栏 12pt 截图及长度档位变化验收仍待完成。
+
+## 2026-10-11 数字与 Popover 动画（合并修复轮：动画提交）
+
+- 新增共享 ValueAnimations：numericText + 0.4 秒 easeOut，仅绑定显示值变化；覆盖 Tokens 汇总/分组/输入输出缓存/费用/额度/会话/模型/活动数字，以及仪表盘 Tokens 与五张硬件卡主副数值。额度与模型条宽度按值 0.3 秒 easeOut；不改状态栏模板图动画。
+- 五个 Popover 共用 PopoverEntrance：内容从顶部锚点 0.95 缩放并淡入，spring response=0.32、dampingFraction=0.72。常规模式禁用 NSPopover 自带动画，关闭即时完成；减少动态效果时跳过内容动画并回退系统默认。窗口位置与锚点代码未改，不新增任何计时器/轮询。
+- 数字、条形与入口均读取 accessibilityReduceMotion，并禁用对应 transaction 动画。popover 创建时通过 NSWorkspace 读取系统设置选择是否采用系统动画。
+- 验证：clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过；编译日志 0 warning / 0 error。最后仅调整 modifier 缩进，再次 debug/app release 构建与签名验证通过。
+- 补充价格测试：13 个前缀（含大小写与日期后缀）正确命中；19 个旧条目逐行保持；通过临时 harness 暴露迁移方法、SQLite trigger 注入删除失败，验证三表与标记全部回滚；成功后手动 reset 保留 pricing_v2。fixture 和暴露方法仅在 build/verification 中，产品代码无测试入口。
+- 已备份真实 history.db 后用 open 启动新 app；生产库 pricing_v2=1、149 个扫描状态、Luna 成本 $0.31097582，首次重建已完成。冻结日志的逐字段计数对比和二次初始化验证见价格记录；真实数据会继续随正在运行的 Codex 会话变化，无真实 5.6-sol，不能声称完成真实 Sol 页面核对。
+- main 基线由 git archive origin/main 单独 release 打包，两版本均通过 open .app 启动、无设置/弹窗；预热 10 秒后各测 3×20 秒进程累计 CPU 时间。main 3.448/11.744/5.847%（平均 7.013%），分支 3.249/3.498/4.748%（平均 3.832%）。未观察到 CPU 增长；短时基线波动大，不代表长期统计上完全一致。原始记录在 build/verification/pricing-spacing-anim/idle-*.log。
+- 原生 UI 工具最初成功读取旧版 Tokens 弹窗及截图；关闭设置后 AX 调用报 timeoutReached，SystemUIServer 无可选 app，未能完成状态项操作。因此 12pt 间距截图/数值档位变化、数字/条形/弹出动画观感、减少动态效果系统开关实测、五个弹窗各连续开关 10 次仍待用户测试；不把源码检查当作目测通过。
+- 交付停在 codex/pricing-spacing-anim，三主题各一提交，不推送、不创建 PR、不合并。新构建 app 已运行供本机测试。
+
+## 2026-10-11 跟进修复：共享实时卡
+
+- 继续 codex/pricing-spacing-anim，按换卡 / 数字动画 / 关闭动画追加三个提交，不新建分支、不推送、不合并。
+- 将仪表盘硬件数值、副指标、10 分钟 sparkline/hover、主题色与卡片背景抽到 MetricCards.swift；HardwareMetricCard 为两处共享实现。DashboardMetricCard 宽度可选：仪表盘固定 290，详情与设置预览传 nil 撑满内容宽；高度统一 200。
+- 原历史卡 ID、可见性与排序保留，渲染替换为共享实时卡，设置卡片标题同步为实时指标；旧 HistoryOverviewCard 保留为已有代码，但详情与预览均不再实例化长时段曲线。底部工具条不改。
+- 非曲线卡容器及 CPU/GPU 圆环改用同一 dashboardCardBackground（16pt、填充/描边/顶部渐变）；进程、核心、内存分类功能保留。
+- swift build 通过无 warning；运行布局、hover 与最终 clean/release 验证将在本轮交付前执行。实现阶段未遇到编译错误。
+
+## 2026-10-11 跟进修复：Tokens 数字 Text
+
+- 核对确认上一轮 Tokens 设置页与弹窗已有 animatedNumber/animatedBar 调用，缺少实际过渡帧验证，不能将问题描述简单视为缺调用。
+- 将 NumericValueTransition 从作用于 opaque ViewModifier.Content 改成直接渲染具体 Text 的 View，animatedNumber 仅提供给 Text；调用移到字体/字重/颜色等 Text 样式之后、布局修饰器之前，确保 contentTransition 在数字 Text 上。共用原有 0.4 秒 easeOut 与减少动态效果门控，不增加计时器。
+- 设置页输入/输出/缓存、额度及活动页脚统计改为独立数字 Text，说明和日期不参与翻位；设置页汇总/模型、弹窗 tile/会话/模型/占比继续复用同一套方法，条形保留 0.3 秒过渡。ForEach 继续使用 provider、sessionID、provider+model 的稳定身份，未引入按数值重建的 id。
+- swift build 通过无 warning。真实刷新及过渡帧观察将在统一运行验证阶段进行；此时尚不将修饰器接入等同于动画验收通过。
+
+
+## 2026-10-11 跟进修复：统一 Popover 关闭
+
+- 五个弹窗改为 applicationDefined，外部点击由仅在弹窗显示期间安装的 local/global 鼠标监听与已有失活通知收口；Esc、AppKit Cancel、同图标切换、换弹窗、设置/退出动作共用 closeCurrentPopover。
+- PopoverPresentation 驱动内容顶部锚点 scale 1→0.96、opacity 1→0，0.18 秒 easeIn；单次 DispatchWorkItem 到期才关闭窗口并执行设置/退出/打开另一个弹窗的后续动作。保留原有打开 spring，不移动窗口；没有常驻动画计时器或轮询。
+- 重复外部点击/失活通知保留正在进行的关闭；关闭中再次点击图标立即完成关闭，切换目标则完成旧关闭后打开目标。取消旧任务并核对弹窗身份，防止延迟回调关闭新弹窗。关闭释放 hosting 内容、presentation、鼠标监听与进程采样。
+- 减少动态效果开启时开/关均直接完成（本轮最新要求），数字/条形继续读取 SwiftUI accessibilityReduceMotion；产品中没有测试开关。
+- clean debug、release、app 打包、严格签名及 diff 检查通过，日志无 warning/error。隔离验证副本复用真实 UI、扫描器、存储与控制器，测试入口仅在 ignored build/verification/followup，不进入产品；生产源日志未修改。
+- 原生 UI 已逐个查看 CPU/GPU、内存、硬盘、网络实时卡及 Top10；发现硬盘三行副指标压缩 headline，已在换卡提交通过固定内容纵向理想尺寸修复。共享 sparkline 有最近十分钟数据；hover 鼠标动作因工具窗口定位失败未实测。
+- 实际追加 fixture 日志并扫描，Tokens 弹窗和设置页数字刷新。原生截图会等待约 0.5 秒，无法可靠捕获产品 0.4 秒过渡；图层直接渲染又漏掉 SwiftUI 数字文字，故不作为动画证据。在隔离副本放慢相同动画后，原生截图看到弹窗会话/模型、设置页分组数字的翻位中间帧，以及额度条中间宽度；产品仍为数字 0.4 秒、条形 0.3 秒、关闭 0.18 秒。未据此声称所有文字逐项及产品速度的观感验收完成。
+- 产品速度副本中五个弹窗各开关 10 次，共 50 次，均正常展示和关闭；最终 shown=0、presentations=0、pending=false、local=false、global=false。Esc、换弹窗、硬件设置及退出按钮路径已运行，退出后测试进程消失；失活关闭也在 UI 检查过程中触发。未逐一目测所有真实鼠标外部点击路径的 0.18 秒中间帧。
+- 测试副本首次编译因移除 @main 丢失隐式 actor 隔离，补测试 enum 的 @MainActor 后通过；fixture resets_at 浮点导致整条事件解码跳过，改整数后扫描通过。另一次测试脚本误用相对路径，修正工作目录后重建；这些问题没有修改生产解析逻辑。
+- 系统设置「无障碍 → 动态效果 → 减弱动态效果」实测从 off 临时切 on：隔离副本数字与额度条直接跳到最终值，五个弹窗关闭立即完成（副本原本关闭 1.8 秒用于诊断，减少动态效果下没有等待）；最终所有资源状态为零。已通过 UI 将系统开关恢复 off。未逐项捕获所有设置页数字，但复用同一门控。
+- 本轮同 open .app、无设置/弹窗、预热 10 秒、各 3×20 秒 CPU：main 3.449/3.798/3.898%（均值 3.715%），分支 3.648/4.048/4.248%（均值 3.981%），差 0.266 个百分点。短时采样不能证明严格一致；动画稳态无任务，长期 CPU 仍待用户同环境观察。原始记录在 build/verification/followup/idle-main.log 与 idle-branch.log。
+- 仍待用户确认：产品速度下逐项数字/条形与所有鼠标关闭路径的观感、sparkline hover、长期 CPU 一致性。最新 build/StatsBar.app 已通过 open 启动供测试；停在原分支，不推送、不合并。

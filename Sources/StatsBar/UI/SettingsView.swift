@@ -426,7 +426,7 @@ struct SettingsView: View {
                                 settingsStore: store,
                                 metric: metric,
                                 cardID: card.id,
-                                showsHistoryCharts: true
+                                showsLiveCards: true
                             )
                         }
                     }

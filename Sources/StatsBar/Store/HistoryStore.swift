@@ -513,6 +513,7 @@ final class HistoryStore: ObservableObject {
             in: "samples_minute"
         )
         try createTokenSchema()
+        try migrateTokenPricingV2()
     }
 
     private func createTokenSchema() throws {
@@ -586,6 +587,18 @@ final class HistoryStore: ObservableObject {
             "cost_usd REAL NOT NULL DEFAULT 0",
             in: "token_usage_daily"
         )
+    }
+
+    /// Rebuild scan-time costs once; preserve other metadata and source logs.
+    private func migrateTokenPricingV2() throws {
+        try performTransaction {
+            if tokenMetaValueLocked("pricing_v2") != "1" {
+                try execute("DELETE FROM token_usage_daily;")
+                try execute("DELETE FROM token_scan_state;")
+                try execute("DELETE FROM token_sessions;")
+                try setTokenMeta("pricing_v2", value: "1")
+            }
+        }
     }
 
     private func ensureColumn(
@@ -1005,7 +1018,7 @@ extension HistoryStore {
         }
     }
 
-    /// Clears every token table; the next scan re-reads all logs from scratch.
+    /// Clears scan data; preserve the pricing migration version across rescans.
     func resetTokenUsage() {
         syncDatabaseQueue {
             guard database != nil else { return }
@@ -1013,7 +1026,7 @@ extension HistoryStore {
                 try performTransaction {
                     try execute("DELETE FROM token_usage_daily;")
                     try execute("DELETE FROM token_scan_state;")
-                    try execute("DELETE FROM token_meta;")
+                    try execute("DELETE FROM token_meta WHERE key != 'pricing_v2';")
                     try execute("DELETE FROM token_sessions;")
                 }
             } catch {

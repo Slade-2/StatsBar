@@ -23,9 +23,9 @@ enum CPUDetailCard: String, DetailCard {
         case .ring:
             return "圆环卡片"
         case .cpuHistory:
-            return "CPU 历史曲线"
+            return "CPU 实时指标"
         case .gpuHistory:
-            return "GPU 历史曲线"
+            return "GPU 实时指标"
         case .cores:
             return "核心使用率"
         case .topProcesses:
@@ -42,7 +42,7 @@ enum MemoryDetailCard: String, DetailCard {
     var title: String {
         switch self {
         case .history:
-            return "历史曲线卡片"
+            return "实时指标卡片"
         case .breakdown:
             return "内存分类"
         case .topProcesses:
@@ -58,7 +58,7 @@ enum DiskDetailCard: String, DetailCard {
     var title: String {
         switch self {
         case .history:
-            return "历史曲线卡片"
+            return "实时指标卡片"
         case .topProcesses:
             return "Top10 磁盘进程"
         }
@@ -72,7 +72,7 @@ enum NetworkDetailCard: String, DetailCard {
     var title: String {
         switch self {
         case .history:
-            return "历史曲线卡片"
+            return "实时指标卡片"
         case .topProcesses:
             return "Top10 网络进程"
         }
