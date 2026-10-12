@@ -289,3 +289,9 @@
 - 隔离副本使用最终控制器：五个弹窗各 10 次开关，并逐个直接调用鼠标处理函数传入内部/外部窗口 NSEvent、发送失活通知。内部点击保持打开、外部/失活关闭立即完成、关闭后 shown=0/retained=0/local=false/global=false；连续切换也释放干净。此为事件处理与通知测试，未伪称真实系统鼠标事件验证；记录在 build/verification/popover-bg-noanim/outside-cycles.log。
 - 临时副本插入测试方法时缺换行导致编译失败，补换行后构建与测试通过，产品代码未报错。原生 UI 工具报 Invalid app / Running application not found / Ambiguous app identifier，未能执行物理鼠标关闭验收；全局监听真实事件、Esc 和菜单交互仍需用户确认。验证副本已退出，最新产品 App 重启供测试。
 - 继续 codex/popover-bg-noanim 追加回归修复提交，不推送、不合并。此修复撤销上一条记录中「删除所有外部监听」的做法，仍不恢复任何开关动画。
+
+## 2026-10-12 验收与合并
+
+- 用户确认弹窗改动验收合格，授权提交合并；解除本任务此前「等待测试、不推送、不合并」的限制。
+- 合并前工作区干净，fetch 后 main/origin/main 仍为 dd3f5777；按项目 PR → merge 工作流交付背景、移除动画及外部关闭回归修复。
+- 沿用本轮已通过的 clean debug/release、App 打包、签名与事件处理测试结果；本次仅追加验收记录，不改产品代码，不重复构建。真实交互由用户验收确认；短时 CPU 对比不代表长期严格一致。
