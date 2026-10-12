@@ -263,3 +263,35 @@
 - CPU 满值模板由 49×20 变为 50×30pt；完整行高超过原菜单栏图像高度，实际菜单栏的缩放/字号观感尚需用户确认，未把模板图核对声称为真实菜单栏截图。验证图见 build/verification/percent-clipping/comparison-800.png。
 - 验证：clean debug build 及宽度估算调整后的增量 debug、release、scripts/build-app.sh release、codesign 严格校验、git diff --check 全通过，产品 0 warning / 0 error。实现及临时字形对比未遇到编译错误。单独追加修复提交，不推送、不合并，停在原分支等待测试。
 - 新 App 首次 open 与旧进程退出撞车，返回 -600；旧进程结束后重试 open 成功，新版本已运行供测试。
+
+## 2026-10-12 弹窗背景同步
+
+- 从最新 main/origin/main dd3f5777 新建 codex/popover-bg-noanim；按背景 / 去动画分开提交，不推送、不合并。
+- 根因：TokensStatusPopoverView 自带不透明深浅色底与 14pt 圆角，MetricDetailView 根视图没有背景，透出 NSPopover 材质。抽成共享 popoverBackground modifier，两类根视图调用同一定义，颜色保留 Tokens 原值；卡片填充、描边、渐变和 330pt 宽度不改。原生箭头/边框继续由 NSPopover 绘制。
+- swift build 与 git diff --check 通过；实现阶段无编译错误。深浅色实际窗口、圆角/箭头连接处待运行核对，未将源码一致当作视觉验收。
+
+## 2026-10-12 移除 Popover 开关动画
+
+- 五个弹窗直接 NSHostingController(rootView:)，统一 .transient / animates=false。删除 PopoverEntrance、PopoverPresentation、spring/opacity/scale、0.18 秒关闭任务、关闭回调状态，以及 local/global 鼠标与 Esc 拦截、失活兜底、popoverShouldClose 拦截；同图标、换弹窗、设置/退出直接 performClose 后执行后续动作。外部点击与 Esc 交回 NSPopover 默认行为。
+- ValueAnimations 的数字/条形部分与 dd3f5777 逐字节一致；卡片/圆环绘制与状态栏代码未修改，330pt 保持。
+- clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过，产品日志 0 warning / 0 error。
+- ignored build/verification/popover-bg-noanim/harness 复制最终源码，仅副本加入口。五个弹窗各同步开关 10 次，断言 isShown / animates=false / behavior=transient / width=330，通过；关闭调用返回即 isShown=false，最终 shown=0、retained=0、visibleMetric=nil，切换五弹窗再关闭也为零。cycles.log 保存 50 次记录。未把同步控制器测试当成真实鼠标/动画帧验收。
+- 验证副本去掉 @main 后丢失隐式 actor 隔离，显式 @MainActor 修复；两次临时脚本工作目录下相对路径错误，修正后执行。副本 SQLite 在 Documents 下的 guarded_open 阻塞，sample 确认后将测试库移至 /tmp，循环测试通过。上述问题均未修改产品代码或生产库。
+- 原生 UI 工具读取隔离窗口报 timeoutReached；未完成深浅色真实截图并排对比、圆角/箭头接缝、外部点击/Esc 真实事件、残影视觉与数字/圆环动画观感、状态栏两行与百分号真实显示验收。这些需用户本机确认。原生箭头与边框保留系统实现，没有更改 AppKit 私有层级。
+- dd3f5777 独立 archive/release 打包，两个版本同 open .app 启动、无设置/弹窗、预热 10 秒，各 3×20 秒累计进程 CPU：main 5.345/4.196/4.396%（均值 4.646%），分支 3.796/3.947/4.096%（均值 3.946%）。未观察到 CPU 回退，短时样本不能证明长期严格一致；原始结果见 build/verification/popover-bg-noanim/idle-result.json。最新产品 App 已 open 启动供测试。
+- 背景与去动画各一提交，交付停在 codex/popover-bg-noanim；不推送、不合并，等待用户测试确认。
+
+## 2026-10-12 回归修复：外部点击未关闭
+
+- 用户实测上一提交弹窗外点击无法自动关闭。回查记录与差异，上一轮把原有的 transient 兼容兜底也作为动画代码一并删掉，遗漏项目既有外部关闭约束；同步开关测试没有覆盖真实事件，不能证明外部关闭正常。
+- 保留 .transient、animates=false 和即时 performClose。恢复仅显示期间安装的 local/global 鼠标监听，覆盖应用内外鼠标按下；local 原样返回事件、不吞点击，排除弹窗本身、状态按钮和菜单窗口，避免干扰内部操作/图标切换。恢复 didResignActive 即时关闭兜底；所有显式和原生关闭均移除监听。没有 keyDown 拦截、延迟关闭、内容动画或新计时器。
+- clean debug、release、App 打包、严格签名、git diff --check 通过；产品日志 0 warning / 0 error。数字动画、背景、宽度和状态栏代码未改。
+- 隔离副本使用最终控制器：五个弹窗各 10 次开关，并逐个直接调用鼠标处理函数传入内部/外部窗口 NSEvent、发送失活通知。内部点击保持打开、外部/失活关闭立即完成、关闭后 shown=0/retained=0/local=false/global=false；连续切换也释放干净。此为事件处理与通知测试，未伪称真实系统鼠标事件验证；记录在 build/verification/popover-bg-noanim/outside-cycles.log。
+- 临时副本插入测试方法时缺换行导致编译失败，补换行后构建与测试通过，产品代码未报错。原生 UI 工具报 Invalid app / Running application not found / Ambiguous app identifier，未能执行物理鼠标关闭验收；全局监听真实事件、Esc 和菜单交互仍需用户确认。验证副本已退出，最新产品 App 重启供测试。
+- 继续 codex/popover-bg-noanim 追加回归修复提交，不推送、不合并。此修复撤销上一条记录中「删除所有外部监听」的做法，仍不恢复任何开关动画。
+
+## 2026-10-12 验收与合并
+
+- 用户确认弹窗改动验收合格，授权提交合并；解除本任务此前「等待测试、不推送、不合并」的限制。
+- 合并前工作区干净，fetch 后 main/origin/main 仍为 dd3f5777；按项目 PR → merge 工作流交付背景、移除动画及外部关闭回归修复。
+- 沿用本轮已通过的 clean debug/release、App 打包、签名与事件处理测试结果；本次仅追加验收记录，不改产品代码，不重复构建。真实交互由用户验收确认；短时 CPU 对比不代表长期严格一致。

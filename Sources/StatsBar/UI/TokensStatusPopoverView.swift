@@ -3,7 +3,6 @@ import SwiftUI
 struct TokensStatusPopoverView: View {
     @ObservedObject var tokenUsage: TokenUsageStore
     let openTokensUsageSettings: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -19,8 +18,7 @@ struct TokensStatusPopoverView: View {
             }
             .padding(14)
             .frame(width: 330, alignment: .leading)
-            .background(popoverBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .popoverBackground()
         }
         .onAppear {
             let lastScan = tokenUsage.snapshot.stats.lastScanAt
@@ -28,12 +26,6 @@ struct TokensStatusPopoverView: View {
                 tokenUsage.scanNow()
             }
         }
-    }
-
-    private var popoverBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 26.0 / 255, green: 27.0 / 255, blue: 30.0 / 255)
-            : Color(red: 245.0 / 255, green: 245.0 / 255, blue: 247.0 / 255)
     }
 
     private func header(now: Date) -> some View {
