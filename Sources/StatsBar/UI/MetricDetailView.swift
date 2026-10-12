@@ -19,6 +19,7 @@ struct MetricDetailView: View {
         .padding(14)
         .frame(width: 330)
         .fixedSize(horizontal: false, vertical: true)
+        .popoverBackground()
     }
 
     @ViewBuilder

@@ -263,3 +263,9 @@
 - CPU 满值模板由 49×20 变为 50×30pt；完整行高超过原菜单栏图像高度，实际菜单栏的缩放/字号观感尚需用户确认，未把模板图核对声称为真实菜单栏截图。验证图见 build/verification/percent-clipping/comparison-800.png。
 - 验证：clean debug build 及宽度估算调整后的增量 debug、release、scripts/build-app.sh release、codesign 严格校验、git diff --check 全通过，产品 0 warning / 0 error。实现及临时字形对比未遇到编译错误。单独追加修复提交，不推送、不合并，停在原分支等待测试。
 - 新 App 首次 open 与旧进程退出撞车，返回 -600；旧进程结束后重试 open 成功，新版本已运行供测试。
+
+## 2026-10-12 弹窗背景同步
+
+- 从最新 main/origin/main dd3f5777 新建 codex/popover-bg-noanim；按背景 / 去动画分开提交，不推送、不合并。
+- 根因：TokensStatusPopoverView 自带不透明深浅色底与 14pt 圆角，MetricDetailView 根视图没有背景，透出 NSPopover 材质。抽成共享 popoverBackground modifier，两类根视图调用同一定义，颜色保留 Tokens 原值；卡片填充、描边、渐变和 330pt 宽度不改。原生箭头/边框继续由 NSPopover 绘制。
+- swift build 与 git diff --check 通过；实现阶段无编译错误。深浅色实际窗口、圆角/箭头连接处待运行核对，未将源码一致当作视觉验收。
