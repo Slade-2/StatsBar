@@ -269,3 +269,14 @@
 - 从最新 main/origin/main dd3f5777 新建 codex/popover-bg-noanim；按背景 / 去动画分开提交，不推送、不合并。
 - 根因：TokensStatusPopoverView 自带不透明深浅色底与 14pt 圆角，MetricDetailView 根视图没有背景，透出 NSPopover 材质。抽成共享 popoverBackground modifier，两类根视图调用同一定义，颜色保留 Tokens 原值；卡片填充、描边、渐变和 330pt 宽度不改。原生箭头/边框继续由 NSPopover 绘制。
 - swift build 与 git diff --check 通过；实现阶段无编译错误。深浅色实际窗口、圆角/箭头连接处待运行核对，未将源码一致当作视觉验收。
+
+## 2026-10-12 移除 Popover 开关动画
+
+- 五个弹窗直接 NSHostingController(rootView:)，统一 .transient / animates=false。删除 PopoverEntrance、PopoverPresentation、spring/opacity/scale、0.18 秒关闭任务、关闭回调状态，以及 local/global 鼠标与 Esc 拦截、失活兜底、popoverShouldClose 拦截；同图标、换弹窗、设置/退出直接 performClose 后执行后续动作。外部点击与 Esc 交回 NSPopover 默认行为。
+- ValueAnimations 的数字/条形部分与 dd3f5777 逐字节一致；卡片/圆环绘制与状态栏代码未修改，330pt 保持。
+- clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过，产品日志 0 warning / 0 error。
+- ignored build/verification/popover-bg-noanim/harness 复制最终源码，仅副本加入口。五个弹窗各同步开关 10 次，断言 isShown / animates=false / behavior=transient / width=330，通过；关闭调用返回即 isShown=false，最终 shown=0、retained=0、visibleMetric=nil，切换五弹窗再关闭也为零。cycles.log 保存 50 次记录。未把同步控制器测试当成真实鼠标/动画帧验收。
+- 验证副本去掉 @main 后丢失隐式 actor 隔离，显式 @MainActor 修复；两次临时脚本工作目录下相对路径错误，修正后执行。副本 SQLite 在 Documents 下的 guarded_open 阻塞，sample 确认后将测试库移至 /tmp，循环测试通过。上述问题均未修改产品代码或生产库。
+- 原生 UI 工具读取隔离窗口报 timeoutReached；未完成深浅色真实截图并排对比、圆角/箭头接缝、外部点击/Esc 真实事件、残影视觉与数字/圆环动画观感、状态栏两行与百分号真实显示验收。这些需用户本机确认。原生箭头与边框保留系统实现，没有更改 AppKit 私有层级。
+- dd3f5777 独立 archive/release 打包，两个版本同 open .app 启动、无设置/弹窗、预热 10 秒，各 3×20 秒累计进程 CPU：main 5.345/4.196/4.396%（均值 4.646%），分支 3.796/3.947/4.096%（均值 3.946%）。未观察到 CPU 回退，短时样本不能证明长期严格一致；原始结果见 build/verification/popover-bg-noanim/idle-result.json。最新产品 App 已 open 启动供测试。
+- 背景与去动画各一提交，交付停在 codex/popover-bg-noanim；不推送、不合并，等待用户测试确认。
