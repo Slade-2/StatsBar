@@ -26,6 +26,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var tokenStatusImage: NSImage?
     private var tokenStatusImageKey: String?
     private var measuredTokensStatusWidth: CGFloat?
+    private var outsideClickLocalMonitor: Any?
+    private var outsideClickGlobalMonitor: Any?
+
+    private static let outsideClickEvents: NSEvent.EventTypeMask = [
+        .leftMouseDown, .rightMouseDown, .otherMouseDown
+    ]
+
     init(
         monitor: SystemMonitor,
         settingsStore: SettingsStore,
@@ -59,6 +66,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         tokenUsage.$snapshot
             .sink { [weak self] snapshot in
                 self?.updateTokensStatusItem(with: Int64(snapshot.today.total.counts.total))
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in
+                self?.closeCurrentPopover()
             }
             .store(in: &cancellables)
     }
@@ -285,6 +298,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         )
         NSApplication.shared.activate(ignoringOtherApps: true)
         popover.contentViewController?.view.window?.makeKey()
+        installOutsideClickMonitors()
     }
 
     private func toggleTokensPopover(relativeTo button: NSStatusBarButton) {
@@ -310,6 +324,52 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         )
         NSApplication.shared.activate(ignoringOtherApps: true)
         popover.contentViewController?.view.window?.makeKey()
+        installOutsideClickMonitors()
+    }
+
+    // Transient popovers can miss outside interactions in a menu-bar app.
+    // Observe mouse events without consuming them; native Esc handling stays intact.
+    private func installOutsideClickMonitors() {
+        removeOutsideClickMonitors()
+        guard currentPopover?.isShown == true else { return }
+        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: Self.outsideClickEvents
+        ) { [weak self] event in
+            self?.handleLocalMouseDown(event)
+            return event
+        }
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: Self.outsideClickEvents
+        ) { [weak self] _ in
+            self?.closeCurrentPopover()
+        }
+    }
+
+    private func handleLocalMouseDown(_ event: NSEvent) {
+        guard let window = event.window,
+              window !== currentPopover?.contentViewController?.view.window,
+              !isStatusBarWindow(window),
+              window.level != .popUpMenu,
+              !NSStringFromClass(type(of: window)).localizedCaseInsensitiveContains("Menu") else {
+            return
+        }
+        closeCurrentPopover()
+    }
+
+    private func isStatusBarWindow(_ window: NSWindow) -> Bool {
+        statusItems.values.contains { $0.button?.window === window }
+            || tokensStatusItem?.button?.window === window
+    }
+
+    private func removeOutsideClickMonitors() {
+        if let outsideClickLocalMonitor {
+            NSEvent.removeMonitor(outsideClickLocalMonitor)
+            self.outsideClickLocalMonitor = nil
+        }
+        if let outsideClickGlobalMonitor {
+            NSEvent.removeMonitor(outsideClickGlobalMonitor)
+            self.outsideClickGlobalMonitor = nil
+        }
     }
 
     private var currentPopover: NSPopover? {
@@ -318,6 +378,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func closeCurrentPopover(completion: (() -> Void)? = nil) {
+        removeOutsideClickMonitors()
         currentPopover?.performClose(nil)
         completion?()
     }
@@ -686,6 +747,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        removeOutsideClickMonitors()
         if let closedPopover = notification.object as? NSPopover,
            closedPopover === tokensPopover {
             tokensPopover = nil
