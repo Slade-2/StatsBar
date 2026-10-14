@@ -87,6 +87,8 @@ struct MetricDetailCardContent: View {
             if showsLiveCards {
                 liveMetricCard(.network)
             }
+        case .ipInfo:
+            NetworkIPInfoCard()
         case .topProcesses:
             networkProcessCard
         }
@@ -464,7 +466,7 @@ struct MetricDetailEmptyCard: View {
 }
 
 /// Shared card chrome of the metric popovers.
-private struct DetailCardContainer<Content: View>: View {
+struct DetailCardContainer<Content: View>: View {
     let accent: Color?
     let title: String
     let systemImage: String

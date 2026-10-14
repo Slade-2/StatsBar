@@ -67,12 +67,15 @@ enum DiskDetailCard: String, DetailCard {
 
 enum NetworkDetailCard: String, DetailCard {
     case history
+    case ipInfo
     case topProcesses
 
     var title: String {
         switch self {
         case .history:
             return "实时指标卡片"
+        case .ipInfo:
+            return "IP 信息"
         case .topProcesses:
             return "Top10 网络进程"
         }
@@ -132,7 +135,8 @@ struct CardPreferences<Card: DetailCard>: Codable, Equatable {
         }
     }
 
-    /// Drops unknown ids, appends new cards and guarantees one visible card.
+    /// Drops unknown ids, inserts new cards at their catalog position and
+    /// guarantees one visible card without changing saved relative order.
     mutating func normalize() {
         var seen: Set<String> = []
         var result: [CardPreference] = []
@@ -145,8 +149,11 @@ struct CardPreferences<Card: DetailCard>: Codable, Equatable {
             seen.insert(card.id)
             result.append(entry)
         }
-        for card in Card.allCases where !seen.contains(card.id) {
-            result.append(CardPreference(id: card.id, visible: true))
+        let catalog = Array(Card.allCases)
+        for (offset, card) in catalog.enumerated() where !seen.contains(card.id) {
+            let laterIDs = Set(catalog.dropFirst(offset + 1).map(\.rawValue))
+            let insertionIndex = result.firstIndex { laterIDs.contains($0.id) } ?? result.endIndex
+            result.insert(CardPreference(id: card.id, visible: true), at: insertionIndex)
         }
         if !result.isEmpty, !result.contains(where: \.visible) {
             result[0].visible = true

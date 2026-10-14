@@ -295,3 +295,13 @@
 - 用户确认弹窗改动验收合格，授权提交合并；解除本任务此前「等待测试、不推送、不合并」的限制。
 - 合并前工作区干净，fetch 后 main/origin/main 仍为 dd3f5777；按项目 PR → merge 工作流交付背景、移除动画及外部关闭回归修复。
 - 沿用本轮已通过的 clean debug/release、App 打包、签名与事件处理测试结果；本次仅追加验收记录，不改产品代码，不重复构建。真实交互由用户验收确认；短时 CPU 对比不代表长期严格一致。
+
+## 2026-10-13 网络 IP 信息卡
+
+- 从 main `667bacde` 新建 `codex/network-ip-card`，按本地卡片与公网拉取分两个提交；不推送、不合并，待用户真机测试。
+- `DetailCards` 新增默认可见 `ipInfo`，旧配置归一化在目录位置插入新卡，保留旧卡相对顺序和后续隐藏/排序持久化；弹窗与设置预览沿用共享卡片渲染，未接仪表盘。
+- 本地信息从 SCDynamicStore 默认路由及当前服务读取接口名、网关、DNS，getifaddrs 读取主接口 IPv4、掩码与全球单播 IPv6；卡片可见时每 5 秒更新。各行点击复制，约 1 秒显示勾选标记。
+- 公网 IPv4/IPv6 仅由可见卡片触发 HTTPS ipify 请求，3 秒超时、5 分钟内存缓存、in-flight 去重；隐藏/关闭取消请求，手动刷新绕过缓存。断网时清除旧公网缓存并显示失败，恢复网络后重新拉取；IPv6 失败静默隐藏。
+- 最终 clean `swift build`、`swift build -c release`、`scripts/build-app.sh release`、严格签名、`git diff --check` 通过，0 warning。独立脚本验证旧配置插入与隐藏持久化、本机 local IP/掩码/网关/DNS 与 networksetup/scutil 一致、公网 IPv4 请求成功及断网缓存失效；本机公网 IPv6 DNS 不可达，符合 best effort。
+- 同样从 `.app` 启动、无弹窗时 25 秒累计 CPU：原 main 进程 4.52%，最终分支进程 4.08%；短时结果未见回退，不代表长期严格一致。代码走查确认只有卡片 onAppear 与手动按钮能发起公网请求，隐藏/关闭后取消进行中的请求；未使用代理抓包。
+- 首次构建遇到 SystemConfiguration Router 常量名和泛型 ID 推断错误，改用 `kSCPropNetIPv4Router`、`rawValue` 后通过；临时配置测试脚本有多行字符串语法错误，修正后测试通过。真机弹窗视觉、逐行剪贴板、关 Wi-Fi/恢复、用户旧配置实际启动路径与浏览器公网 IP 对比待用户验收。
