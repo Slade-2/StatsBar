@@ -305,3 +305,11 @@
 - 最终 clean `swift build`、`swift build -c release`、`scripts/build-app.sh release`、严格签名、`git diff --check` 通过，0 warning。独立脚本验证旧配置插入与隐藏持久化、本机 local IP/掩码/网关/DNS 与 networksetup/scutil 一致、公网 IPv4 请求成功及断网缓存失效；本机公网 IPv6 DNS 不可达，符合 best effort。
 - 同样从 `.app` 启动、无弹窗时 25 秒累计 CPU：原 main 进程 4.52%，最终分支进程 4.08%；短时结果未见回退，不代表长期严格一致。代码走查确认只有卡片 onAppear 与手动按钮能发起公网请求，隐藏/关闭后取消进行中的请求；未使用代理抓包。
 - 首次构建遇到 SystemConfiguration Router 常量名和泛型 ID 推断错误，改用 `kSCPropNetIPv4Router`、`rawValue` 后通过；临时配置测试脚本有多行字符串语法错误，修正后测试通过。真机弹窗视觉、逐行剪贴板、关 Wi-Fi/恢复、用户旧配置实际启动路径与浏览器公网 IP 对比待用户验收。
+
+## 2026-10-15 CPU/GPU 状态栏字号
+
+- 从最新 main/origin/main `69eb03b8` 新建 `codex/statusbar-font-drag-anim`，按字号、拖动动画两主题提交；停在分支等待用户测试，不推送、不合并。
+- CPU/GPU 双行改用与网络相同的 9pt medium SF Mono；仍由同一字体测宽和绘制，保留完整 ascender/descender/leading 行盒与上下各 1pt。内存、硬盘、Tokens 及 symbol 尺寸不变。
+- CPU/GPU 数字域补齐至三位，避免个位数与 100% 切换改变项宽；占位 -- 同宽。
+- clean debug、release、App 打包与严格签名通过，0 warning；使用从实际源码提取的绘制方法核对 CPU/网络字体相等，0/9/44/99/100%/-- 均为 40×26pt，生成位图自查完整百分号及居中。真实状态栏观感与 10 秒项宽观察仍待真机验收。
+- 原生 UI 工具读取正式 App 时连接中断（native pipe closed），未能操作状态栏；没有将离屏位图当作真机截图。工作区原有 agent.md 分支清理记录保持未提交。
