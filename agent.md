@@ -342,3 +342,16 @@
 - 钉图 .floating + canJoinAllSpaces/fullScreenAuxiliary，可拖动，采用上游 resizable + aspectRatio 拖边角等比缩放；右键原生菜单仅复制/保存/关闭。每张仅持有同一 ScreenshotImage/CGImage，视图直接绘制原图，不生成缩放位图；关闭清空 image、contentView 和管理器引用，无历史或自动落盘。
 - swift build 通过无 warning。独立 harness 编译真实源码，验证上限/拒绝第 11 张、关闭弱引用释放与槽位复用、30 次选区 Esc/右键取消（完成仅一次、窗口及视图拆除）、松手全局 200×100pt 选区、PNG 400×200px 往返、Pictures 同秒两文件及内容、剪贴板 PNG、悬浮条边缘位置/6 秒超时/Esc 清理，全部通过；测试保存文件已删除。
 - 最初调用 beginSheetModal 命中 async 重载，改用显式 completionHandler 修复；临时 harness 的 throwing precondition 改为先读 Data 后断言。真机拖动/拖角缩放/跨桌面、在其他 app 粘贴和 RSS 仍待交互验收；程序窗口测试不等于物理鼠标测试。
+
+
+## 2026-10-21 截图与钉图：提交 3（设置、热键及迁移）
+
+- 功能组 radial → screenshot → tokens；截图页包含总开关、热键录制器、CGPreflight权限状态（进入页/激活时刷新，不请求权限）、未授权直达系统设置、重启说明与 ~/Pictures。AppSettings 新增 ScreenshotSettings，decodeIfPresent 默认 enabled=true / ⌥⌘A，schema 6→7；现有设置原样保留。
+- AppDelegate 独立 ScreenshotController / HotKey，沿用 Carbon 注册与deinit注销；改键先释放旧实例，关闭开关注销并取消当前选区/悬浮条。两页录制期间暂时暂停全局键，Esc/离页恢复；SettingsStore 拒绝与另一功能相同 keyCode+modifiers 的后保存操作并返回中文错误，不改变旧键。旧v6径向菜单已占⌥⌘A时保留旧绑定，截图热键不注册并在页面提示，防止双触发。
+- 最终 clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过，产品0 warning/0 error；Package.swift/Package.resolved与ccab71fd完全一致。MIT声明进入App Resources，内容与根目录一致；截图回调返回像素对齐后的全局选区坐标。这两项收进第一提交，最终仍严格三个提交。
+- 独立UserDefaults迁移harness：v6缺字段启动、v7落盘/重读、所有旧字段JSON逐项相同、缺子字段默认、双方冲突拒绝不改设置、按键显示字符串不影响组合身份、⌘/⌃校验、改键与关开持久化，全通过。没有改用户配置作测试。
+- 实际AppDelegate复制到独立harness，仅将UI/采样控制器换test double并隔离设置，使用依赖原始HotKey与Carbon注册：句柄非空，改键旧对象释放且注销，关开注册数量正确，录制暂停/恢复，冲突只保留一项，回调门控，均通过；这不是其他app前台真实物理按键验收。直接编译依赖源码的harness有依赖retroactive及测试weak变量警告，未改第三方源码；产品SwiftPM无警告。
+- 第二提交的窗口harness补验全部四个真实按钮performClick、钉图上限提示、复制/保存完成态及消失，全部通过；测试PNG已清理。弱引用断言证明图像释放，不冒充RSS验收。
+- main ccab71fd独立archive打包，两版本同open -n .app启动，仅单实例，无设置或弹窗，预热10秒，2×15秒累计CPU：main 4.330/4.264%（均值4.297%），分支3.997/4.065%（均值4.031%）；未见回退，不能证明长期严格一致。初次脚本用/tmp路径匹配不到真实/private/tmp进程，改realpath后重新测量。
+- 原生UI工具通过正式App完整路径读取报timeoutReached；NSHostingView离屏cacheDisplay内容不完整，不作视觉通过依据。权限撤销/重授权及重启、设置状态、浏览器前台全局键、真实副屏/Retina内容对位无黑边与overlay不入镜、外部粘贴/文件打开、真实拖动/拖角/跨桌面/右键和RSS回落仍需用户测试。相关日志和测试代码在ignored build/verification/screenshot-pin，详细边界见VERIFICATION.md。
+- 最终停在codex/screenshot-pin，按引擎/悬浮条钉图/设置热键迁移三提交，不推送、不合并；原工作区agent.md记录恢复为未提交。新App重启供用户测试。

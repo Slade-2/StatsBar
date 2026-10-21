@@ -45,6 +45,8 @@ struct SettingsView: View {
             GeneralSettingsView()
         case .radial:
             radialLauncherSettings
+        case .screenshot:
+            ScreenshotSettingsView(store: store)
         case .tokens:
             TokenUsageSettingsView(store: store, tokenUsage: tokenUsage)
         case .cpu:
@@ -137,6 +139,7 @@ struct SettingsView: View {
         guard hotkeyMonitor == nil else { return }
         hotkeyError = nil
         isRecordingHotkey = true
+        store.isRecordingHotkey = true
         hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             handleHotkeyRecording(event)
             return nil
@@ -149,6 +152,7 @@ struct SettingsView: View {
         }
         hotkeyMonitor = nil
         isRecordingHotkey = false
+        store.isRecordingHotkey = false
     }
 
     private func handleHotkeyRecording(_ event: NSEvent) {
@@ -164,8 +168,9 @@ struct SettingsView: View {
             return
         }
 
-        store.update { settings in
-            settings.radialLauncher.hotkey = config
+        if let message = store.setRadialHotkey(config) {
+            hotkeyError = message
+            return
         }
         hotkeyError = nil
         stopHotkeyRecording()
@@ -555,6 +560,7 @@ enum SettingsSection: String, Identifiable {
     case dashboard
     case hardwareMonitor
     case radial
+    case screenshot
     case tokens
     case cpu
     case memory
@@ -571,7 +577,7 @@ enum SettingsSection: String, Identifiable {
         .disk,
         .network
     ]
-    static let featureSections: [SettingsSection] = [.radial, .tokens]
+    static let featureSections: [SettingsSection] = [.radial, .screenshot, .tokens]
     static let otherSections: [SettingsSection] = [.general]
 
     var title: String {
@@ -582,6 +588,8 @@ enum SettingsSection: String, Identifiable {
             return "硬件监控设置"
         case .radial:
             return "径向菜单"
+        case .screenshot:
+            return "截图"
         case .tokens:
             return "Tokens 用量"
         case .cpu:
@@ -607,6 +615,8 @@ enum SettingsSection: String, Identifiable {
             return "gearshape"
         case .radial:
             return "circle.hexagongrid"
+        case .screenshot:
+            return "viewfinder"
         case .tokens:
             return "chart.bar.xaxis"
         case .cpu:
