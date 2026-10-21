@@ -355,3 +355,13 @@
 - main ccab71fd独立archive打包，两版本同open -n .app启动，仅单实例，无设置或弹窗，预热10秒，2×15秒累计CPU：main 4.330/4.264%（均值4.297%），分支3.997/4.065%（均值4.031%）；未见回退，不能证明长期严格一致。初次脚本用/tmp路径匹配不到真实/private/tmp进程，改realpath后重新测量。
 - 原生UI工具通过正式App完整路径读取报timeoutReached；NSHostingView离屏cacheDisplay内容不完整，不作视觉通过依据。权限撤销/重授权及重启、设置状态、浏览器前台全局键、真实副屏/Retina内容对位无黑边与overlay不入镜、外部粘贴/文件打开、真实拖动/拖角/跨桌面/右键和RSS回落仍需用户测试。相关日志和测试代码在ignored build/verification/screenshot-pin，详细边界见VERIFICATION.md。
 - 最终停在codex/screenshot-pin，按引擎/悬浮条钉图/设置热键迁移三提交，不推送、不合并；原工作区agent.md记录恢复为未提交。新App重启供用户测试。
+
+
+## 2026-10-21 截图 v2：提交 1（四工具编辑器）
+
+- 用户真机验收 v1 后授权推送/PR/merge。已推送 codex/screenshot-pin，PR #8（https://github.com/Slade-2/StatsBar/pull/8）以 merge commit 合并为 main b4362dc；祖先检查确认包含3a67aae/b0810b3/259bc3d。从最新 main 新建 codex/screenshot-annotate。原有agent.md未提交差异逐字节保持，不进入任何提交。
+- 读取 v1 固定 Shotnix 1658678 的 Annotation 六文件；仅摘 AnnotationObject 的四工具几何/文字布局与 AnnotationRenderer 的箭头、统一原生导出、正向绘制、遮挡失败不露原图等路径，保留 MIT 全文。Canvas/Window/文字输入/工具条按四工具重新实现，无其他工具或自有历史/设置耦合，无新依赖。
+- 标注对象采用左上角像素坐标的值类型；原始ScreenshotImage不可变，撤销/重做为对象数组快照，一次拖动仅落一个快照。六色默认红、细中粗三档默认中，控制线宽/字号/像素化块大小；点选可移动、Delete删除、点击输入文字与双击文字重编，Command Return确认，Esc/取消/关窗直接取消，无未保存弹窗。
+- 视图只做等比显示变换；完成时按原CGImage width/height在1px坐标上下文中绘制，输出pointSize不变。马赛克为40/64/96px档降采样后最近邻放大，只缓存很小的低分辨率tile，替换区域不透明，分配失败盖灰色不显示原文。预览与导出使用同一Renderer。
+- swift build通过，产品0 warning。独立真实源码harness验证1200×800px四工具输出、上下角像素/方向、取消PNG逐字节不变、三档马赛克不同且块内像素均匀不透明、10步撤销重做与分叉清redo、真实canvas NSEvent绘制/移动/Delete/文字双击重编、6次CmdZ/ShiftCmdZ、改变窗口大小前后导出PNG完全相同、完成回图，全部通过。100%看native-all-tools.png，箭头/矩形/文字锐利；三档对示例账号/密码文字打码后不可辨认。
+- 3600×2200原图→1200pt预览，连续60帧变化的马赛克区域绘制，中位3.51ms/p95 3.79ms；此为离屏同渲染管线计时，不代替真实触控板/副屏交互。源码未遇编译错误；临时harness的weak变量有未变更警告，不属于产品。未接入悬浮条，留在第二提交；最终clean/release/打包及CPU比较将在第二提交后验证。
