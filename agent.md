@@ -324,3 +324,12 @@
 - 验证阶段错误：首次基线构建工作目录尚不存在，先创建后重跑通过；测试副本试图写入只读 accessibilityReduceMotion Environment 编译失败，改为仅在副本注入布尔值后通过。离屏 cacheDisplay 动画抓帧结果不可靠，未作动画观感通过依据。
 - 原生 UI 工具重置后曾读取正式 App 弹窗，但 bundle ID 因历史验证副本重复而歧义，完整路径读取后后续操作又 timeoutReached；未完成真实网络/硬盘鼠标拖动、弹窗与预览顺序一致性、状态栏截图与 10 秒观察、真实系统 Reduce Motion 开关验收，需用户测试。产品源码不含探针、无新增轮询或计时器。
 - 两个主题各一提交，停在 codex/statusbar-font-drag-anim，不推送、不合并；保留原先未提交的 agent.md 分支清理记录。
+
+
+## 2026-10-21 截图与钉图：提交 1（引擎）
+
+- 从最新 origin/main ccab71fd 新建 codex/screenshot-pin；原有 agent.md 未提交记录单独 stash 保留，交付时恢复。
+- 从 Shotnix 1658678 裁剪单屏拖选 overlay，删除多模式、微调、放大镜及其 Settings/History/Annotation 等引用；补入原仓库 MIT 版权与许可正文，根目录添加 THIRD_PARTY_NOTICES.md。上游这几个 Swift 文件无逐文件版权头，采用上游 LICENSE 原文。
+- ScreenshotEngine 仅触发时运行：CGPreflight/CGRequest 权限路径；缺权限一次请求和中文引导、设置直达与重启提示。鼠标屏幕选区，松手完成，Esc/右键取消并拆除视图和窗口。
+- 按该屏全局 frame / backingScaleFactor 换算 display-local top-left 像素矩形；SCK sourceRect 按 SDK 要求用 point，width/height 用原生像素。orderOut 后等 compositor 100ms，同时用 SCContentFilter 排除 overlay ID。无常驻轮询。
+- swift build 与独立真实源码坐标 harness 通过：1×/2×、200×100pt → 400×200px、负坐标/上方副屏、越界裁剪和空选区。最初误用 NSBezierPath.fill(using:) 编译失败，改成 NSRect.fill(using:) 修复。新 SDK 对既有 NetworkIPInfoCard 的 Combine 隐式导入发出 warning，补显式 import Combine 以满足零警告要求。权限/真实多屏与内容对位留待最终桌面验收。
