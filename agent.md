@@ -365,3 +365,16 @@
 - 视图只做等比显示变换；完成时按原CGImage width/height在1px坐标上下文中绘制，输出pointSize不变。马赛克为40/64/96px档降采样后最近邻放大，只缓存很小的低分辨率tile，替换区域不透明，分配失败盖灰色不显示原文。预览与导出使用同一Renderer。
 - swift build通过，产品0 warning。独立真实源码harness验证1200×800px四工具输出、上下角像素/方向、取消PNG逐字节不变、三档马赛克不同且块内像素均匀不透明、10步撤销重做与分叉清redo、真实canvas NSEvent绘制/移动/Delete/文字双击重编、6次CmdZ/ShiftCmdZ、改变窗口大小前后导出PNG完全相同、完成回图，全部通过。100%看native-all-tools.png，箭头/矩形/文字锐利；三档对示例账号/密码文字打码后不可辨认。
 - 3600×2200原图→1200pt预览，连续60帧变化的马赛克区域绘制，中位3.51ms/p95 3.79ms；此为离屏同渲染管线计时，不代替真实触控板/副屏交互。源码未遇编译错误；临时harness的weak变量有未变更警告，不属于产品。未接入悬浮条，留在第二提交；最终clean/release/打包及CPU比较将在第二提交后验证。
+
+
+## 2026-10-21 截图 v2：提交 2（悬浮条接入与验证）
+
+- 悬浮条在钉图前加入铅笔图标“标注”，条宽同步增加并保留边缘钳制。点击先关条，再创建唯一AnnotationWindowController；编辑时再次触发只前置当前编辑器。完成回流新ScreenshotImage，取消/Esc/关窗回流同一个原图对象，原选区与屏幕位置继续用于回条；已有钉图不改。关闭截图总流程时抑制回条，退出时释放所有。
+- THIRD_PARTY_NOTICES扩大Shotnix范围到AnnotationObject/Renderer四工具子集，并说明Canvas/Toolbar/Window/TextEditor仅参考；许可证正文不改并随App Resources打包。Package.swift/Package.resolved无差异，不新增依赖或设置持久化。
+- 第一提交补上窗口级⌘Return处理，避免文本系统不同command selector影响文字确认；最终harness覆盖按键。最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check全部通过，产品及两个harness均0 warning/0 error。
+- 真实源码集成harness：五按钮顺序、悬浮条钳制/先关条再开窗、单编辑器；取消/Esc/关窗回同一原图对象且复制PNG字节相同；完成→回条→钉图/保存与预期原生合成PNG逐字节一致；旧钉图始终持有同一图像；关闭总流程不复活条且释放控制器，closeAll清理，全部通过。保存测试文件已删除，生产源码不含测试入口。
+- 最初释放测试要求close当下weak立即nil而失败；排查时bar/editor字段已nil、窗口已不可见，下一轮runloop后weak为nil，确认AppKit延迟自动释放而非持有环，改在runloop后验证并保留即时/后续日志，未改产品绕过。临时harness的weak未修改warning也已清理。
+- 最终四工具输出仍1200×800px，改显示尺寸前后PNG相同；100%导出样例箭头/框/文字锐利，账号/密码三档打码不可辨认。10步快照撤销重做、6次真实Window键处理CmdZ/ShiftCmdZ、文字双击重编/移动/Delete、取消原图PNG字节相同均通过。3600×2200原图60帧变化马赛克预览计时中位3.94ms/p95 4.38ms，非物理交互验收。
+- main b4362dc与最终v2均同open -n .app启动、仅单实例、无窗口、预热10秒、2×15秒累计CPU。首轮main3.999%、v2 4.332%有差异，主动复测后main 4.065/4.199%（均值4.132%）、v2 4.133/4.199%（均值4.166%），未见持续回退，不证明长期严格一致；原始首轮与复测日志均保留。源码新增逻辑无空闲定时器或轮询。
+- 浏览器本地file URL被策略拒绝，未绕过，改用公开页尝试前台触发；正式StatsBar完整路径AX读取仍timeoutReached，无法确认真实选区/编辑器交互。测试页已关闭。editor-preview.png的cacheDisplay原生控件文字不完整，不作为完整UI视觉验收；native-all-tools.png是真实Renderer原生导出。中文输入法/真实鼠标与键盘、接近全屏Retina流畅性、真实副屏对位及外部保存/钉图交互仍待用户实测。
+- 详细证据和harness在ignored build/verification/screenshot-annotate/VERIFICATION.md。v2按核心编辑器/悬浮条接入两个提交停在codex/screenshot-annotate，不推送、不合并，最终App已运行供测试。原有agent.md差异仅比较时HEAD blob hash变更，归一化后逐字节相同，未纳入任一提交。

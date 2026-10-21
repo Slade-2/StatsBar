@@ -22,13 +22,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Adapted from OMARVII/Shotnix, QuickAccessOverlay.swift; StatsBar v1 subset.
+// Adapted from OMARVII/Shotnix, QuickAccessOverlay.swift; StatsBar screenshot subset.
 import AppKit
 
-/// Reduced from Shotnix's QuickAccessWindow: just four actions and one timeout.
+/// Reduced from Shotnix's QuickAccessWindow: screenshot actions and one timeout.
 @MainActor
 final class QuickAccessOverlay: NSPanel {
     var onClose: (() -> Void)?
+    var onAnnotate: ((ScreenshotImage) -> Void)?
     private var image: ScreenshotImage?
     private let captureRect: CGRect
     private let captureScreen: NSScreen
@@ -43,7 +44,7 @@ final class QuickAccessOverlay: NSPanel {
         captureRect = rect
         captureScreen = screen
         self.pins = pins
-        let size = CGSize(width: 320, height: 74)
+        let size = CGSize(width: 396, height: 74)
         let proposed = CGRect(x: rect.maxX - size.width, y: rect.minY - size.height - 10, width: size.width, height: size.height)
         super.init(
             contentRect: ScreenshotWindowLayout.clamped(proposed, to: screen.visibleFrame),
@@ -69,10 +70,11 @@ final class QuickAccessOverlay: NSPanel {
         row.orientation = .horizontal
         row.spacing = 8
         row.distribution = .fillEqually
-        row.frame = CGRect(x: 12, y: 32, width: 296, height: 30)
+        row.frame = CGRect(x: 12, y: 32, width: 372, height: 30)
         for (title, symbol, selector) in [
             ("复制", "doc.on.doc", #selector(copyImage)),
             ("保存", "square.and.arrow.down", #selector(saveImage)),
+            ("标注", "pencil", #selector(annotateImage)),
             ("钉图", "pin", #selector(pinImage)),
             ("关闭", "xmark", #selector(closeOverlay))
         ] {
@@ -84,7 +86,7 @@ final class QuickAccessOverlay: NSPanel {
             buttons.append(button)
         }
         background.addSubview(row)
-        messageLabel.frame = CGRect(x: 8, y: 8, width: 304, height: 16)
+        messageLabel.frame = CGRect(x: 8, y: 8, width: 380, height: 16)
         messageLabel.alignment = .center
         messageLabel.font = .systemFont(ofSize: 11)
         messageLabel.textColor = .secondaryLabelColor
@@ -109,6 +111,12 @@ final class QuickAccessOverlay: NSPanel {
     @objc private func copyImage() { export(save: false) }
     @objc private func saveImage() { export(save: true) }
     @objc private func closeOverlay() { close() }
+
+    @objc private func annotateImage() {
+        guard let image, let action = onAnnotate else { return }
+        close()
+        action(image)
+    }
 
     @objc private func pinImage() {
         guard let image else { return }
@@ -156,6 +164,7 @@ final class QuickAccessOverlay: NSPanel {
         outputTask?.cancel()
         outputTask = nil
         image = nil
+        onAnnotate = nil
         buttons.removeAll()
         contentView = nil
         orderOut(nil)
