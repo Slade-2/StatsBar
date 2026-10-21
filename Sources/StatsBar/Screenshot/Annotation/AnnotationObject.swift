@@ -88,9 +88,10 @@ struct AnnotationObject: Equatable, Identifiable {
     var end: CGPoint
     var text: String
     var redactionMode: AnnotationRedactionMode
+    var control: CGPoint?
 
     init(tool: AnnotationTool, color: AnnotationColor = .red, size: CGFloat? = nil,
-         start: CGPoint, end: CGPoint, text: String = "", redactionMode: AnnotationRedactionMode = .mosaic) {
+         start: CGPoint, end: CGPoint, text: String = "", redactionMode: AnnotationRedactionMode = .mosaic, control: CGPoint? = nil) {
         id = UUID()
         self.tool = tool
         self.color = color
@@ -99,6 +100,7 @@ struct AnnotationObject: Equatable, Identifiable {
         self.end = end
         self.text = text
         self.redactionMode = redactionMode
+        self.control = control
     }
 
     var rect: CGRect {
@@ -118,14 +120,28 @@ struct AnnotationObject: Equatable, Identifiable {
 
     var bounds: CGRect {
         if tool == .text { return CGRect(origin: start, size: textSize) }
-        if tool == .arrow { return rect.insetBy(dx: -size * 3, dy: -size * 3) }
+        if tool == .arrow {
+            let path = CGMutablePath()
+            path.move(to: start); path.addQuadCurve(to: end, control: controlPoint)
+            return path.boundingBoxOfPath.insetBy(dx: -size * 3, dy: -size * 3)
+        }
         return rect
     }
 
     func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         switch tool {
         case .arrow:
-            return AnnotationGeometry.distance(from: point, toSegmentFrom: start, to: end) <= size / 2 + tolerance
+            var previous = start
+            for step in 1...64 {
+                let next = curvePoint(CGFloat(step) / 64)
+                if AnnotationGeometry.distance(from: point, toSegmentFrom: previous, to: next) <= size / 2 + tolerance { return true }
+                previous = next
+            }
+            let head = arrowHead
+            guard head.count == 3 else { return false }
+            let triangle = CGMutablePath()
+            triangle.addLines(between: head); triangle.closeSubpath()
+            return triangle.contains(point)
         case .rectangle:
             let band = size / 2 + tolerance
             guard rect.insetBy(dx: -band, dy: -band).contains(point) else { return false }
@@ -136,10 +152,59 @@ struct AnnotationObject: Equatable, Identifiable {
         }
     }
 
+    var controlPoint: CGPoint { control ?? CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2) }
+
+    func curvePoint(_ t: CGFloat) -> CGPoint {
+        let u = 1 - t, c = controlPoint
+        return CGPoint(x: u * u * start.x + 2 * u * t * c.x + t * t * end.x,
+                       y: u * u * start.y + 2 * u * t * c.y + t * t * end.y)
+    }
+
+    mutating func setCurveMidpoint(_ point: CGPoint) {
+        control = CGPoint(x: 2 * point.x - (start.x + end.x) / 2,
+                          y: 2 * point.y - (start.y + end.y) / 2)
+    }
+
+    /// The two head corners lie on a line normal to the curve's end tangent.
+    var arrowHead: [CGPoint] {
+        let c = controlPoint
+        var dx = end.x - c.x, dy = end.y - c.y
+        if hypot(dx, dy) < 0.001 { dx = end.x - start.x; dy = end.y - start.y }
+        guard hypot(dx, dy) > 0.001 else { return [] }
+        let length = min(size * 5, curveLength * 0.7)
+        let angle = atan2(dy, dx), spread: CGFloat = .pi / 6
+        return [end,
+            CGPoint(x: end.x - length * cos(angle - spread), y: end.y - length * sin(angle - spread)),
+            CGPoint(x: end.x - length * cos(angle + spread), y: end.y - length * sin(angle + spread))]
+    }
+
+    private var curveLength: CGFloat {
+        var length: CGFloat = 0, previous = start
+        for step in 1...64 {
+            let next = curvePoint(CGFloat(step) / 64)
+            length += hypot(next.x - previous.x, next.y - previous.y); previous = next
+        }
+        return length
+    }
+
+    /// Trim by arc length so a round shaft cannot protrude beyond the tip.
+    var shaftEndParameter: CGFloat {
+        let trim = min(size * 5, curveLength * 0.7) * cos(CGFloat.pi / 6)
+        var remaining = trim, previous = end
+        for step in stride(from: 63, through: 0, by: -1) {
+            let next = curvePoint(CGFloat(step) / 64)
+            let segment = hypot(next.x - previous.x, next.y - previous.y)
+            if segment >= remaining, segment > 0 { return (CGFloat(step + 1) - remaining / segment) / 64 }
+            remaining -= segment; previous = next
+        }
+        return 0
+    }
+
     func moved(by delta: CGPoint) -> AnnotationObject {
         var copy = self
         copy.start.x += delta.x; copy.start.y += delta.y
         copy.end.x += delta.x; copy.end.y += delta.y
+        if let control { copy.control = CGPoint(x: control.x + delta.x, y: control.y + delta.y) }
         return copy
     }
 }

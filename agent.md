@@ -418,3 +418,19 @@
 - 原像素化仍为降采样+最近邻放大和小tile缓存，只改强度来源。新增CoreImage CIGaussianBlur：先从冻结帧裁出打码区域，再clampedToExtent模糊并cropped回原区域，框外像素无法进入滤波；预览和合成共走同路径。仅缓存一个处理后的模糊区域，CIContext按需创建、关闭clearCaches并释放；保留不透明安全底色/失败盖灰逻辑，不加依赖/空闲工作。
 - swift build、OptionsChecks和RedactionChecks均通过且0warning：同段示例账号/密码默认12pt（Retina24px）分别马赛克/模糊后100%查看不可辨认；强度改变输出不同；像素化实测块24px；1200×800原生输出；缺mode默认马赛克；大半径120px处理全蓝区域，四边每像素仍纯蓝不透明，框外纯红完全未被拉入且保持不变；模式菜单真实action、独立强度、选中联动及6步undo、输出和释放。未遇编译/测试错误。
 - 证据与两种原生PNG在ignored build/verification/screenshot-options；最终三项clean构建和CPU/真实透明文字截图于提交7收尾。
+
+
+## 2026-10-21 截图修复轮2：提交7（三点箭头及最终验证）
+
+- 箭头对象补可空control，未设时自动中点直线。预览/导出同走二次贝塞尔曲线，头部向量取end-control的终点切线；按末端弧长收短shaft防止圆头伸出箭尖。曲线命中/边界、整体移动含control同步，像素坐标和原生导出尺寸不变。
+- 箭头选中只画起/终两个方柄与曲线上中点圆柄，无蓝色包围框；弯曲柄按B(0.5)=P0/4+C/2+P1/4反算C，保留抓柄偏移防跳变。一拖只在mouseup落一个既有快照。矩形/打码补八柄区域缩放（原代码只有框/移动，已预先说明），文字继续点选移动/双击重编。
+- 控件收尾修正：NSColorWell.super.activate实测会把预设的1001重置为3，修为激活后再设置1001/orderFrontRegardless；最后验证高于截图1000且可见，关闭恢复旧level。滚轮控件在目标或外部值变化时结束旧交互，覆盖“未停滚即undo再滚”的新分组边界；暴露标准可访问标签/pt值，无新增空闲计时器。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格验证、git diff --check通过，产品及6套源码harness均0warning/0error。旧AnnotationWeight/chooseWeight/mosaicBlock/三档映射检索为空；Package.swift/Package.resolved、引擎/controller、钉图及设置未改。模型/renderer原MIT头保留，不引入第三方依赖。
+- Options/Redaction/Arrow/Flow全部PASS：每工具状态隔离/自定义色和选中实时属性undo、精细delta累计/1pt步进/限值/连续滚动合一（含中途undo再滚）；标准fieldEditor透明marked text/输入中改色字号/光标；双菜单翻转邻接钳制与优先级；模式/强度切换undo、默认12pt=24px马赛克、模糊四边纯蓝不混框外红；端点/弯点无跳变、切线箭头、一拖一undo、曲线移动/区域八柄缩放、10步快照、显示缩放前后导出PNG逐字节相同；冻结选区移动缩小裁剪、三个取消/异步取消、曲线+框+文字+模糊合成后复制/保存/钉图PNG逐字节一致、10张上限和资源释放。
+- 原生验证App使用生产控件与已知渐变底图，截图transparent-marked-text.png取证key=true/fieldResponder=true/marked=true/background=false的组合态模拟、文字无白底边框；transparent-live-color.png展示原生点击后输入文字即时变蓝；three-point-arrow.png仅三点且一级瘦身/二级设置可见。原生改色/撤销和✗关闭已成功，验证App已退出。原生导出曲线100%查看锐利，默认两种打码示例账号密码均不可辨认。
+- 3600×2200图60帧变化mask+曲线，同Renderer离屏预览：马赛克首次12.78ms/中位3.40ms/p95 3.63ms，模糊首次23.69ms/中位6.15ms/p95 7.30ms；非实体设备帧率。
+- 同open -n .app、预热10秒、2×15秒累计CPU：main4.465/4.265%（均值4.365%），分支4.000/4.665%（均值4.332%）。归档main73个源码/构建文件逐blob匹配b4362dc；顺序完整测量，未见短时回退，不代表长期严格相等。
+
+- 产品无编译错误；取色器测试暴露上述层级重置根因已修。临时区域夹具两次失败分别为新打码与旧矩形角重叠、边框移动落在中手柄5pt内，按现有规则分别命中对象/进入缩放；改为非重叠区域和远离柄的边框后通过，未改产品命中规则绕过。UI harness迁入Task的局部函数actor warning补显式@MainActor后最终0warning。
+- 原生滚轮API两入口AXError.notImplemented，原生拖拽尝试也未观察到形状变化；只将对应NSEvent注入验证记程序通过。真实中文输入法/候选窗、实体滚轮/触控板及拖柄手感、真实副屏与大Retina/SCK端到端待用户测试；不把setMarkedText模拟当真实IME验收。详细证据在ignored build/verification/screenshot-options/VERIFICATION.md。
+- 最终5/6/7三提交留codex/screenshot-annotate，不推送、不合并；最新App已运行供测试。原agent.md未提交差异原样保留，仅单独暂存这次追加记录。

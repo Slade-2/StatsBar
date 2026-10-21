@@ -52,7 +52,20 @@
 
 - [x] 提交5：透明文字field editor，一级瘦身、逐工具二级菜单、pt滚轮统一控件、自定义色、会话独立参数与选中联动、连续滚轮合并撤销。
 - [x] 提交6：打码马赛克/高斯模糊双模式、pt强度及区域内边缘钳制。
-- [ ] 提交7：二次贝塞尔箭头、三点编辑和切线箭头头部；矩形/打码区域缩放回归。
-- [ ] clean debug/release、打包签名、旧档位/依赖审计，透明组合输入截图、原生像素/交互/出口/CPU验证。
+- [x] 提交7：二次贝塞尔箭头、三点编辑和切线箭头头部；矩形/打码区域缩放回归。
+- [x] clean debug/release、打包签名、旧档位/依赖审计，透明组合输入截图、原生像素/交互/出口/CPU验证。
 
 继续codex/screenshot-annotate，不新建分支、不推送、不合并。原agent.md差异原样保留且不暂存。
+
+
+修复轮2验证：
+
+- 最终clean debug/release、scripts/build-app.sh release、codesign严格校验、git diff --check通过，产品与Options/Redaction/Arrow/Flow/Performance及UI harness均0warning/0error。源码旧AnnotationWeight/chooseWeight/mosaicBlock/三档映射检索为空；Package.swift/Package.resolved、引擎、controller、钉图本体及设置相对4972fde未改。
+- 每工具颜色/pt独立、六色/自定义色、选中联动、连续滚轮合成一次undo、停滚前立刻undo再滚的新分组、细碎delta累计/单事件最多一步及clamp通过。5pt线宽=10px，12pt马赛克=24px；默认双模式打码示例文字不可辨认，模糊区域四边不引入框外颜色、原生尺寸不变。
+- 箭头端点/中点编辑（偏心抓柄无跳变）、二次贝塞尔中点公式/曲线命中/末端切线箭头、一次拖动一次undo、曲线整体移动、矩形/打码八柄缩放、10步撤销重做、改变显示缩放后导出PNG逐字节相同均通过。选区移动和缩小裁剪、三个取消路径、异步复制取消、四工具合成后复制/保存/钉图PNG逐字节一致、10张上限及释放回归通过。
+- 原生验证App显示真实生产控件：transparent-marked-text.png/transparent-live-color.png取证透明输入及组合态模拟，运行时key=true/fieldResponder=true/marked=true/background=false；three-point-arrow.png确认箭头仅三点无包围框。原生点击改色/撤销及✗关闭成功。自定义取色器发现super.activate会重置level到3，已改为激活后设置1001；验证可见且高于截图层1000，结束关闭并恢复原level。
+- 3600×2200图60帧变化打码+曲线预览：马赛克中位3.40ms/p95 3.63ms，模糊中位6.15ms/p95 7.30ms；首次12.8/23.7ms。离屏同Renderer，不代表真实交互帧率。
+- 相同open -n .app、预热10秒、2×15秒累计CPU：main 4.465/4.265%（均值4.365%），分支4.000/4.665%（均值4.332%）。main归档73个源码/构建文件逐blob匹配b4362dc；顺序完整测量，未见短时回退，不代表长期严格相等。
+
+- 待用户：真实中文输入法组合/候选窗，实体滚轮/触控板与三柄拖拽手感，副屏/大Retina和实际截图出口。自动化滚轮接口返回AXError.notImplemented，原生拖拽尝试也未观察到变化，因此只将对应NSEvent注入验证记为程序通过。截图来自生产控件+已知合成冻结帧，不声称真实输入法或SCK端到端实测。
+- 详细代码、日志、图像和边界在ignored build/verification/screenshot-options/VERIFICATION.md。最终按5/6/7三提交停本分支，不推送、不合并，原agent.md差异原样未提交。

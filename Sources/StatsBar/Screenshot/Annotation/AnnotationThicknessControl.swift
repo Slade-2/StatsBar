@@ -10,6 +10,7 @@ final class AnnotationThicknessControl: NSControl {
     private(set) var value: CGFloat = 3
     private var range: ClosedRange<CGFloat> = 1...20
     private var tool = AnnotationTool.arrow
+    private var selectionID: UUID?
     private var redactionMode = AnnotationRedactionMode.mosaic
     private var accumulated: CGFloat = 0
     private var scrolling = false
@@ -19,6 +20,7 @@ final class AnnotationThicknessControl: NSControl {
         super.init(frame: .zero)
         toolTip = "悬停滚轮调整，每格 1pt"
         setAccessibilityLabel("粗细，滚轮每格调整1pt")
+        setAccessibilityElement(true)
         setAccessibilityRole(.slider)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 126).isActive = true
@@ -27,8 +29,11 @@ final class AnnotationThicknessControl: NSControl {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(tool: AnnotationTool, value: CGFloat, range: ClosedRange<CGFloat>, redactionMode: AnnotationRedactionMode = .mosaic) {
-        if self.tool != tool || self.redactionMode != redactionMode { finishInteraction() }
+    func configure(tool: AnnotationTool, value: CGFloat, range: ClosedRange<CGFloat>, redactionMode: AnnotationRedactionMode = .mosaic, selectionID: UUID? = nil) {
+        if self.tool != tool || self.redactionMode != redactionMode || self.selectionID != selectionID || self.value != value {
+            finishInteraction()
+        }
+        self.selectionID = selectionID
         self.redactionMode = redactionMode
         self.tool = tool; self.range = range; self.value = value
         setAccessibilityValue("\(Int(value)) pt")

@@ -69,7 +69,7 @@ final class AnnotationOptionsBar: NSVisualEffectView {
         }
         colorWell.isHidden = tool == .mosaic
         if colorWell.color != style.color.nsColor { colorWell.color = style.color.nsColor }
-        thickness.configure(tool: tool, value: style.points, range: canvas.pointRange, redactionMode: style.redactionMode)
+        thickness.configure(tool: tool, value: style.points, range: canvas.pointRange, redactionMode: style.redactionMode, selectionID: canvas.selectedID)
     }
 
     func setBusy(_ busy: Bool) {
@@ -104,8 +104,10 @@ private final class ScreenshotColorWell: NSColorWell {
     override func activate(_ exclusive: Bool) {
         let panel = NSColorPanel.shared
         if previousLevel == nil { previousLevel = panel.level }
-        panel.level = NSWindow.Level(rawValue: (window?.level.rawValue ?? NSWindow.Level.screenSaver.rawValue) + 1)
         super.activate(exclusive)
+        // NSColorWell resets its shared panel level during activation.
+        panel.level = NSWindow.Level(rawValue: (window?.level.rawValue ?? NSWindow.Level.screenSaver.rawValue) + 1)
+        panel.orderFrontRegardless()
     }
     func closePicker() {
         guard let previousLevel else { return }

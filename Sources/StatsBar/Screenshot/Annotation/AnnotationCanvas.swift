@@ -38,6 +38,11 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private var dragStart: CGPoint?
     private var movingObject: AnnotationObject?
     private var draft: AnnotationObject?
+    private enum EditHandle {
+        case start, end, bend, region(SelectionHandle)
+    }
+    private var editingHandle: EditHandle?
+    private var handleOffset = CGPoint.zero
     private var textObject: AnnotationObject?
     private(set) var textEditor: NSTextView?
 
@@ -146,12 +151,49 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         context.scaleBy(x: viewport.scale, y: viewport.scale)
         renderer.draw(objects, in: context)
         if let selected = objects.first(where: { $0.id == selectedID }) {
-            context.setStrokeColor(NSColor.controlAccentColor.cgColor)
-            context.setLineWidth(1 / viewport.scale)
-            context.setLineDash(phase: 0, lengths: [4 / viewport.scale, 3 / viewport.scale])
-            context.stroke(selected.bounds.insetBy(dx: -3 / viewport.scale, dy: -3 / viewport.scale))
+            drawSelection(selected, in: context)
         }
         context.restoreGState()
+    }
+
+    private func drawSelection(_ object: AnnotationObject, in context: CGContext) {
+        context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+        context.setFillColor(NSColor.white.cgColor)
+        context.setLineWidth(1 / viewport.scale)
+        let side = 6 / viewport.scale
+        if object.tool == .arrow {
+            for point in [object.start, object.end] {
+                let rect = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
+                context.fill(rect); context.stroke(rect)
+            }
+            let middle = object.curvePoint(0.5)
+            let circle = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
+            context.fillEllipse(in: circle); context.strokeEllipse(in: circle)
+        } else {
+            context.setLineDash(phase: 0, lengths: [4 / viewport.scale, 3 / viewport.scale])
+            context.stroke(object.bounds.insetBy(dx: -3 / viewport.scale, dy: -3 / viewport.scale))
+            context.setLineDash(phase: 0, lengths: [])
+            if object.tool == .rectangle || object.tool == .mosaic {
+                for handle in SelectionHandle.allCases {
+                    let point = handle.point(in: object.rect)
+                    let rect = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
+                    context.fill(rect); context.stroke(rect)
+                }
+            }
+        }
+    }
+
+    private func editHandle(at point: CGPoint, object: AnnotationObject) -> EditHandle? {
+        let tolerance = 6 / viewport.scale
+        func near(_ center: CGPoint) -> Bool { hypot(center.x - point.x, center.y - point.y) <= tolerance }
+        if object.tool == .arrow {
+            if near(object.start) { return .start }
+            if near(object.end) { return .end }
+            if near(object.curvePoint(0.5)) { return .bend }
+        } else if object.tool == .rectangle || object.tool == .mosaic {
+            if let handle = SelectionHandle.allCases.first(where: { near($0.point(in: object.rect)) }) { return .region(handle) }
+        }
+        return nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -170,6 +212,20 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
             return
         }
         if event.clickCount == 2 { onDoubleClick?(); return }
+        if let selected = document.objects.first(where: { $0.id == selectedID }), let handle = editHandle(at: point, object: selected) {
+            editingHandle = handle
+            let center: CGPoint
+            switch handle {
+            case .start: center = selected.start
+            case .end: center = selected.end
+            case .bend: center = selected.curvePoint(0.5)
+            case .region(let handle): center = handle.point(in: selected.rect)
+            }
+            handleOffset = CGPoint(x: center.x - point.x, y: center.y - point.y)
+            movingObject = selected
+            dragStart = point
+            return
+        }
         if let hit {
             selectedID = hit.id
             movingObject = hit
@@ -192,7 +248,20 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     override func mouseDragged(with event: NSEvent) {
         guard let dragStart else { return }
         let point = viewport.pixelPoint(convert(event.locationInWindow, from: nil))
-        if let movingObject {
+        if let movingObject, let editingHandle {
+            var object = movingObject
+            let point = CGPoint(x: min(max(point.x + handleOffset.x, 0), imageSize.width),
+                                y: min(max(point.y + handleOffset.y, 0), imageSize.height))
+            switch editingHandle {
+            case .start: object.start = point
+            case .end: object.end = point
+            case .bend: object.setCurveMidpoint(point)
+            case .region(let handle):
+                let rect = handle.resized(object.rect, to: point, bounds: CGRect(origin: .zero, size: imageSize))
+                object.start = rect.origin; object.end = CGPoint(x: rect.maxX, y: rect.maxY)
+            }
+            draft = object
+        } else if let movingObject {
             draft = movingObject.moved(by: CGPoint(x: point.x - dragStart.x, y: point.y - dragStart.y))
         } else {
             draft?.end = point
@@ -217,6 +286,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         }
         dragStart = nil
         movingObject = nil
+        editingHandle = nil
         draft = nil
         needsDisplay = true
         onStateChange?()
@@ -341,6 +411,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     func object(at point: CGPoint) -> AnnotationObject? {
         let pixel = viewport.pixelPoint(point)
+        if let selected = document.objects.first(where: { $0.id == selectedID }), editHandle(at: pixel, object: selected) != nil { return selected }
         return document.objects.last { $0.contains(pixel, tolerance: 6 / viewport.scale) }
     }
 
@@ -355,6 +426,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         discardText()
         dragStart = nil
         movingObject = nil
+        editingHandle = nil
         draft = nil
         selectedID = nil
         document.reset()

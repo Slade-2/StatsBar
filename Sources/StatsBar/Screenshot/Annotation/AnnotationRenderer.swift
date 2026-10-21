@@ -119,26 +119,21 @@ final class AnnotationRenderer {
     }
 
     private func drawArrow(_ object: AnnotationObject, in context: CGContext) {
-        let dx = object.end.x - object.start.x, dy = object.end.y - object.start.y
-        let length = hypot(dx, dy)
-        guard length > 0 else { return }
-        let arrowLength = min(object.size * 5, length * 0.7)
-        let angle = atan2(dy, dx)
-        let arrowAngle: CGFloat = .pi / 6
-        let inset = arrowLength * cos(arrowAngle)
+        let head = object.arrowHead
+        guard head.count == 3 else { return }
+        let t = object.shaftEndParameter
+        let control = CGPoint(x: object.start.x + (object.controlPoint.x - object.start.x) * t,
+                              y: object.start.y + (object.controlPoint.y - object.start.y) * t)
         context.saveGState()
         context.setStrokeColor(object.color.nsColor.cgColor)
         context.setLineWidth(object.size)
         context.setLineCap(.round)
         context.move(to: object.start)
-        context.addLine(to: CGPoint(x: object.end.x - dx / length * inset, y: object.end.y - dy / length * inset))
+        context.addQuadCurve(to: object.curvePoint(t), control: control)
+        context.addLine(to: CGPoint(x: (head[1].x + head[2].x) / 2, y: (head[1].y + head[2].y) / 2))
         context.strokePath()
         context.setFillColor(object.color.nsColor.cgColor)
-        context.move(to: object.end)
-        context.addLine(to: CGPoint(x: object.end.x - arrowLength * cos(angle - arrowAngle),
-                                   y: object.end.y - arrowLength * sin(angle - arrowAngle)))
-        context.addLine(to: CGPoint(x: object.end.x - arrowLength * cos(angle + arrowAngle),
-                                   y: object.end.y - arrowLength * sin(angle + arrowAngle)))
+        context.addLines(between: head)
         context.closePath()
         context.fillPath()
         context.restoreGState()
