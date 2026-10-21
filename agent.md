@@ -400,3 +400,13 @@
 - 同open -n .app启动预热10秒、2×15秒累计CPU：main b4362dc 4.266/4.465%（均值4.365%），本分支3.933/4.265%（均值4.099%），短时未见回退。main归档73个源码/构建文件逐blob匹配main。首个main测量在尚未完成时误启动branch导致进程退出，样本作废，改为等branch结束后单独完整重测main；未改产品绕过。
 - 原生合成UI验证App的AX及真实截图成功，确认完整八手柄、选区暗化、六色三档及单行工具条外观；随后的鼠标自动化30秒timeout，harness已关闭。真实热键冻结、鼠标/中文输入法、副屏对位和大Retina实际流畅性仍待用户真机确认，不把NSEvent/marked text模拟当成物理通过。临时harness弱变量warning修掉后最终编译0warning；产品没有编译错误。证据在ignored build/verification/screenshot-inplace/VERIFICATION.md。
 - 两个追加提交留在codex/screenshot-annotate，不推送、不合并，最终App供用户测试。原有agent.md未提交差异保持原样，单独暂存本次追加记录，不纳入原差异。
+
+
+## 2026-10-21 截图修复轮2：提交5（透明文字与逐工具菜单）
+
+- 继续4972fde上的codex/screenshot-annotate，按5/6/7三提交，不新分支/推送/合并。原有agent.md差异保留且不纳入提交；进度追踪沿用SCREENSHOT_ANNOTATION_TASK.md。
+- 标准field editor关闭drawsBackground、背景clear、无focus ring，markedTextAttributes背景clear且保留标准下划线；文字/光标与标注色同步，调色/字号时保留当前输入控件。未改文字对象提交及原生绘图算法。
+- 一级移除六色色板和细中粗分段，只留四工具/撤销重做/四出口。新增独立AnnotationOptionsBar作根视图兄弟，下/上/近全屏内按两条总高度布局并保持6pt邻接，不受选区裁剪。六色预设及NSColorWell自定义色进入二级，系统取色panel高于捕获窗，结束恢复其层级并关闭；每工具会话内独立颜色和pt数值，切回/选中对象回显，下一会话重置。
+- 删除AnnotationWeight及全部旧三档映射，值对象保存sRGB颜色与原生像素size，Canvas统一points×pixelsPerPoint。默认箭头/框3pt、字16pt、马赛克12pt，对应范围1–20/8–96/2–60。统一AnnotationThicknessControl预览+pt数值，滚轮1pt/事件、精细delta累计10才走一步，单事件最多1步并钳制；只在滚动期间用300ms一次性任务收尾。Document沿用数组快照，增加连续修改前后两个快照合一，实时预览不生成图像副本，不新增空闲轮询。
+- swift build与真实源码OptionsChecks通过，0warning：一级10按钮无旧控件、每工具互不串值、自定义色单次undo、5pt→10px、连续滚动一次undo、精细delta/极值、fieldEditor身份/中文marked text透明、保留输入时改色字号/光标、二级下/上/内邻接与事件优先、重选清历史、原生尺寸与关闭释放。
+- 产品未遇编译错误；临时harness首次对可选markedTextAttributes漏解包导致编译错误，按真实SDK可选类型修正后通过。截图取证、模糊和箭头三点及最终clean/release/CPU验证留后两提交。源码实际只有矩形/打码包围框与移动，缺缩放柄，已向用户说明提交7补上区域对象手柄以满足验收。

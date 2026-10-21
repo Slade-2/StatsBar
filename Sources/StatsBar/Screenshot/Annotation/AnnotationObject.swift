@@ -32,29 +32,42 @@ enum AnnotationTool: Int, CaseIterable {
     var symbol: String { ["arrow.up.right", "rectangle", "textformat", "square.grid.3x3.fill"][rawValue] }
 }
 
-enum AnnotationColor: Int, CaseIterable {
-    case red, yellow, blue, green, black, white
+/// Session colors are sRGB values so custom colors remain value objects in undo snapshots.
+struct AnnotationColor: Equatable {
+    let red: CGFloat
+    let green: CGFloat
+    let blue: CGFloat
 
-    var title: String { ["红", "黄", "蓝", "绿", "黑", "白"][rawValue] }
-    var nsColor: NSColor {
-        switch self {
-        case .red: return NSColor(srgbRed: 0.95, green: 0.12, blue: 0.15, alpha: 1)
-        case .yellow: return .yellow
-        case .blue: return NSColor(srgbRed: 0.05, green: 0.38, blue: 1, alpha: 1)
-        case .green: return NSColor(srgbRed: 0.05, green: 0.72, blue: 0.22, alpha: 1)
-        case .black: return .black
-        case .white: return .white
-        }
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? .red
+        red = rgb.redComponent; green = rgb.greenComponent; blue = rgb.blueComponent
     }
+
+    var nsColor: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+    static let red = Self(NSColor(srgbRed: 0.95, green: 0.12, blue: 0.15, alpha: 1))
+    static let yellow = Self(NSColor.yellow)
+    static let blue = Self(NSColor(srgbRed: 0.05, green: 0.38, blue: 1, alpha: 1))
+    static let green = Self(NSColor(srgbRed: 0.05, green: 0.72, blue: 0.22, alpha: 1))
+    static let black = Self(NSColor.black)
+    static let white = Self(NSColor.white)
+    static let presets: [(String, Self)] = [("红", .red), ("黄", .yellow), ("蓝", .blue),
+                                           ("绿", .green), ("黑", .black), ("白", .white)]
 }
 
-enum AnnotationWeight: Int, CaseIterable {
-    case thin, medium, thick
+struct AnnotationStyle {
+    var color = AnnotationColor.red
+    var points: CGFloat
+}
 
-    var title: String { ["细", "中", "粗"][rawValue] }
-    var lineWidth: CGFloat { [3, 6, 10][rawValue] }
-    var fontSize: CGFloat { [24, 36, 52][rawValue] }
-    var mosaicBlock: CGFloat { [40, 64, 96][rawValue] }
+extension AnnotationTool {
+    var defaultPoints: CGFloat { self == .text ? 16 : (self == .mosaic ? 12 : 3) }
+    var pointRange: ClosedRange<CGFloat> {
+        switch self {
+        case .arrow, .rectangle: return 1...20
+        case .text: return 8...96
+        case .mosaic: return 2...60
+        }
+    }
 }
 
 /// Shotnix's start/end, rectangle and text objects reduced to a value type.
@@ -63,17 +76,17 @@ struct AnnotationObject: Equatable, Identifiable {
     let id: UUID
     var tool: AnnotationTool
     var color: AnnotationColor
-    var weight: AnnotationWeight
+    var size: CGFloat
     var start: CGPoint
     var end: CGPoint
     var text: String
 
-    init(tool: AnnotationTool, color: AnnotationColor = .red, weight: AnnotationWeight = .medium,
+    init(tool: AnnotationTool, color: AnnotationColor = .red, size: CGFloat? = nil,
          start: CGPoint, end: CGPoint, text: String = "") {
         id = UUID()
         self.tool = tool
         self.color = color
-        self.weight = weight
+        self.size = size ?? tool.defaultPoints
         self.start = start
         self.end = end
         self.text = text
@@ -89,23 +102,23 @@ struct AnnotationObject: Equatable, Identifiable {
         let rect = measured.boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: weight.fontSize, weight: .semibold)]
+            attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold)]
         )
         return CGSize(width: max(1, ceil(rect.width)), height: max(1, ceil(rect.height)))
     }
 
     var bounds: CGRect {
         if tool == .text { return CGRect(origin: start, size: textSize) }
-        if tool == .arrow { return rect.insetBy(dx: -weight.lineWidth * 3, dy: -weight.lineWidth * 3) }
+        if tool == .arrow { return rect.insetBy(dx: -size * 3, dy: -size * 3) }
         return rect
     }
 
     func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         switch tool {
         case .arrow:
-            return AnnotationGeometry.distance(from: point, toSegmentFrom: start, to: end) <= weight.lineWidth / 2 + tolerance
+            return AnnotationGeometry.distance(from: point, toSegmentFrom: start, to: end) <= size / 2 + tolerance
         case .rectangle:
-            let band = weight.lineWidth / 2 + tolerance
+            let band = size / 2 + tolerance
             guard rect.insetBy(dx: -band, dy: -band).contains(point) else { return false }
             let inner = rect.insetBy(dx: band, dy: band)
             return inner.isEmpty || !inner.contains(point)

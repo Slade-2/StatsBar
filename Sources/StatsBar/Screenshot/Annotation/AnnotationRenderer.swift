@@ -65,15 +65,15 @@ final class AnnotationRenderer {
             case .arrow: drawArrow(object, in: context)
             case .rectangle:
                 context.setStrokeColor(object.color.nsColor.cgColor)
-                context.setLineWidth(object.weight.lineWidth)
-                let offset: CGFloat = Int(object.weight.lineWidth) % 2 == 0 ? 0 : 0.5
+                context.setLineWidth(object.size)
+                let offset: CGFloat = Int(object.size) % 2 == 0 ? 0 : 0.5
                 context.stroke(object.rect.offsetBy(dx: offset, dy: offset))
             case .text:
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
                 (object.text as NSString).draw(with: object.bounds,
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: NSFont.systemFont(ofSize: object.weight.fontSize, weight: .semibold),
+                    attributes: [.font: NSFont.systemFont(ofSize: object.size, weight: .semibold),
                                  .foregroundColor: object.color.nsColor])
                 NSGraphicsContext.restoreGraphicsState()
             case .mosaic: drawMosaic(object, bounds: bounds, in: context)
@@ -113,13 +113,13 @@ final class AnnotationRenderer {
         let dx = object.end.x - object.start.x, dy = object.end.y - object.start.y
         let length = hypot(dx, dy)
         guard length > 0 else { return }
-        let arrowLength = min(object.weight.lineWidth * 5, length * 0.7)
+        let arrowLength = min(object.size * 5, length * 0.7)
         let angle = atan2(dy, dx)
         let arrowAngle: CGFloat = .pi / 6
         let inset = arrowLength * cos(arrowAngle)
         context.saveGState()
         context.setStrokeColor(object.color.nsColor.cgColor)
-        context.setLineWidth(object.weight.lineWidth)
+        context.setLineWidth(object.size)
         context.setLineCap(.round)
         context.move(to: object.start)
         context.addLine(to: CGPoint(x: object.end.x - dx / length * inset, y: object.end.y - dy / length * inset))
@@ -142,7 +142,7 @@ final class AnnotationRenderer {
         if let cached = mosaicCache[object.id], cached.object == object, cached.rect == rect {
             tile = cached.tile
         } else {
-            tile = makeMosaic(rect: rect, block: object.weight.mosaicBlock)
+            tile = makeMosaic(rect: rect, block: object.size)
             if let tile { mosaicCache[object.id] = (object, rect, tile) }
         }
         context.saveGState()

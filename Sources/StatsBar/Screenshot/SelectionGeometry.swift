@@ -46,14 +46,30 @@ enum SelectionGeometry {
     }
 
     static func toolbarFrame(selection: CGRect, size: CGSize, bounds: CGRect) -> CGRect {
+        toolbarFrames(selection: selection, primary: size, secondary: nil, bounds: bounds).primary
+    }
+
+    static func toolbarFrames(selection: CGRect, primary: CGSize, secondary: CGSize?, bounds: CGRect)
+        -> (primary: CGRect, secondary: CGRect?) {
+        let gap: CGFloat = 6
+        let extra = secondary.map { $0.height + gap } ?? 0
+        let total = primary.height + extra
         let below = selection.maxY + 10
-        let above = selection.minY - size.height - 10
-        let y: CGFloat
-        if below + size.height <= bounds.maxY - 8 { y = below }
-        else if above >= bounds.minY + 8 { y = above }
-        else { y = selection.maxY - size.height - 10 }
-        return CGRect(x: min(max(selection.maxX - size.width, bounds.minX + 8), bounds.maxX - size.width - 8),
-                      y: min(max(y, bounds.minY + 8), bounds.maxY - size.height - 8),
-                      width: size.width, height: size.height)
+        let above = selection.minY - total - 10
+        let upward = below + total > bounds.maxY - 8
+        let groupY: CGFloat
+        if !upward { groupY = below }
+        else if above >= bounds.minY + 8 { groupY = above }
+        else { groupY = selection.maxY - total - 10 }
+        let y = min(max(groupY, bounds.minY + 8), bounds.maxY - total - 8)
+        func clampX(_ x: CGFloat, width: CGFloat) -> CGFloat {
+            min(max(x, bounds.minX + 8), bounds.maxX - width - 8)
+        }
+        let x = clampX(selection.maxX - primary.width, width: primary.width)
+        let first = CGRect(x: x, y: upward ? y + extra : y, width: primary.width, height: primary.height)
+        let second = secondary.map {
+            CGRect(x: clampX(x, width: $0.width), y: upward ? y : first.maxY + gap, width: $0.width, height: $0.height)
+        }
+        return (first, second)
     }
 }

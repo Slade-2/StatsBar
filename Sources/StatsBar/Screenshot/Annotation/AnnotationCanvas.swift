@@ -25,8 +25,9 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     let renderer: AnnotationRenderer
     private var imageSize: CGSize
     private(set) var tool: AnnotationTool?
-    private(set) var color = AnnotationColor.red
-    private(set) var weight = AnnotationWeight.medium
+    private var styles = Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, AnnotationStyle(points: $0.defaultPoints)) })
+    let pixelsPerPoint: CGFloat
+    var style: AnnotationStyle { styles[tool ?? .arrow]! }
     private(set) var selectedID: UUID?
     var onStateChange: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -40,12 +41,14 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     init(image: ScreenshotImage, document: AnnotationDocument) {
         self.document = document
+        pixelsPerPoint = CGFloat(image.cgImage.width) / image.pointSize.width
         renderer = AnnotationRenderer(image: image)
         imageSize = CGSize(width: image.cgImage.width, height: image.cgImage.height)
         super.init(frame: .zero)
         document.onChange = { [weak self] in
             guard let self else { return }
             if !self.document.objects.contains(where: { $0.id == self.selectedID }) { self.selectedID = nil }
+            self.syncSelectedStyle()
             self.needsDisplay = true
             self.onStateChange?()
         }
@@ -58,6 +61,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     var viewport: AnnotationViewport { AnnotationViewport(imageSize: imageSize, bounds: bounds) }
 
     func chooseTool(_ tool: AnnotationTool?) {
+        finishStyleChange()
         commitText()
         self.tool = tool
         selectedID = nil
@@ -66,15 +70,29 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     }
 
     func chooseColor(_ color: AnnotationColor) {
-        commitText()
-        self.color = color
+        finishStyleChange()
+        guard let tool else { return }
+        styles[tool]!.color = color
+        if textObject != nil { textObject?.color = color; fitTextEditor() }
         updateSelected { $0.color = color }
     }
 
-    func chooseWeight(_ weight: AnnotationWeight) {
-        commitText()
-        self.weight = weight
-        updateSelected { $0.weight = weight }
+    func chooseSize(_ points: CGFloat) {
+        guard let tool else { return }
+        let value = min(max(points.rounded(), tool.pointRange.lowerBound), tool.pointRange.upperBound)
+        styles[tool]!.points = value
+        let size = value * pixelsPerPoint
+        if textObject != nil { textObject?.size = size; fitTextEditor() }
+        updateSelected { $0.size = size }
+    }
+
+    func beginStyleChange() { document.beginContinuousChange() }
+    func finishStyleChange() { document.endContinuousChange() }
+
+    private func syncSelectedStyle() {
+        guard let selected = document.objects.first(where: { $0.id == selectedID }) else { return }
+        tool = selected.tool
+        styles[selected.tool] = AnnotationStyle(color: selected.color, points: selected.size / pixelsPerPoint)
     }
 
     private func updateSelected(_ mutation: (inout AnnotationObject) -> Void) {
@@ -85,6 +103,11 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         }
         needsDisplay = true
         onStateChange?()
+    }
+
+    private func newObject(_ tool: AnnotationTool, at point: CGPoint) -> AnnotationObject {
+        let style = styles[tool]!
+        return AnnotationObject(tool: tool, color: style.color, size: style.points * pixelsPerPoint, start: point, end: point)
     }
 
     override func layout() {
@@ -118,6 +141,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let wasEditing = textEditor != nil
+        finishStyleChange()
         commitText()
         window?.makeFirstResponder(self)
         let location = convert(event.locationInWindow, from: nil)
@@ -135,17 +159,16 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
             selectedID = hit.id
             movingObject = hit
             dragStart = point
-            color = hit.color
-            weight = hit.weight
+            syncSelectedStyle()
         } else if tool == .text {
             if !wasEditing {
-                beginText(AnnotationObject(tool: .text, color: color, weight: weight, start: point, end: point))
+                beginText(newObject(.text, at: point))
             }
             return
         } else if let tool {
             selectedID = nil
             dragStart = point
-            draft = AnnotationObject(tool: tool, color: color, weight: weight, start: point, end: point)
+            draft = newObject(tool, at: point)
         }
         needsDisplay = true
         onStateChange?()
@@ -185,11 +208,13 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     }
 
     func undoAnnotation() {
+        finishStyleChange()
         commitText()
         document.undo()
     }
 
     func redoAnnotation() {
+        finishStyleChange()
         commitText()
         document.redo()
     }
@@ -200,6 +225,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     @objc override func deleteForward(_ sender: Any?) { deleteSelected() }
 
     func deleteSelected() {
+        finishStyleChange()
         document.replace(with: document.objects.filter { $0.id != selectedID })
         selectedID = nil
         needsDisplay = true
@@ -215,15 +241,19 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     private func beginText(_ object: AnnotationObject) {
         selectedID = object.id
+        tool = .text
+        styles[.text] = AnnotationStyle(color: object.color, points: object.size / pixelsPerPoint)
         textObject = object
         guard let input = window?.fieldEditor(true, for: self) as? NSTextView else { return }
         input.isFieldEditor = true
         input.isRichText = false
         input.importsGraphics = false
         input.allowsUndo = false
-        input.drawsBackground = true
-        input.backgroundColor = ([AnnotationColor.white, .yellow, .green].contains(object.color)
-            ? NSColor.black : NSColor.white).withAlphaComponent(0.94)
+        input.drawsBackground = false
+        input.backgroundColor = .clear
+        input.focusRingType = .none
+        input.markedTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue,
+                                      .foregroundColor: object.color.nsColor, .backgroundColor: NSColor.clear]
         input.textContainerInset = CGSize(width: 3, height: 3)
         input.textContainer?.lineFragmentPadding = 0
         input.textContainer?.widthTracksTextView = false
@@ -248,10 +278,12 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         guard let textEditor, var object = textObject else { return }
         object.text = textEditor.string
         let origin = viewport.viewPoint(object.start)
-        let font = NSFont.systemFont(ofSize: object.weight.fontSize * viewport.scale, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: object.size * viewport.scale, weight: .semibold)
         if textEditor.font != font { textEditor.font = font }
         if textEditor.textColor != object.color.nsColor { textEditor.textColor = object.color.nsColor }
         textEditor.insertionPointColor = object.color.nsColor
+        textEditor.markedTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue,
+                                           .foregroundColor: object.color.nsColor, .backgroundColor: NSColor.clear]
         let size = object.textSize
         textEditor.frame = CGRect(x: origin.x - 3, y: origin.y - 3,
             width: max(100, size.width * viewport.scale + 10),
@@ -259,6 +291,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     }
 
     func commitText() {
+        finishStyleChange()
         guard var object = textObject, let editor = textEditor else { return }
         if editor.hasMarkedText() { editor.unmarkText() }
         object.text = editor.string

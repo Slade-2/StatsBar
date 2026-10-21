@@ -1,0 +1,104 @@
+import AppKit
+
+/// A sibling of the primary toolbar, never clipped by the screenshot selection.
+@MainActor
+final class AnnotationOptionsBar: NSVisualEffectView {
+    private weak var canvas: AnnotationCanvas?
+    private let row = NSStackView()
+    private var colors: [NSButton] = []
+    private let colorWell = ScreenshotColorWell()
+    let thickness = AnnotationThicknessControl()
+
+    init() {
+        super.init(frame: .zero)
+        material = .popover; state = .active
+        wantsLayer = true; layer?.cornerRadius = 10; layer?.masksToBounds = true
+        row.orientation = .horizontal; row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        for (index, preset) in AnnotationColor.presets.enumerated() {
+            let swatch = NSImage(size: CGSize(width: 16, height: 16), flipped: false) { rect in
+                let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+                preset.1.nsColor.setFill(); circle.fill()
+                NSColor.secondaryLabelColor.setStroke(); circle.lineWidth = 0.5; circle.stroke()
+                return true
+            }
+            let button = NSButton(image: swatch, target: self, action: #selector(colorChanged(_:)))
+            button.tag = index; button.toolTip = preset.0
+            button.setAccessibilityLabel(preset.0)
+            button.isBordered = false
+            button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            row.addArrangedSubview(button); colors.append(button)
+        }
+        colorWell.target = self; colorWell.action = #selector(customColorChanged)
+        colorWell.toolTip = "自定义颜色"; colorWell.setAccessibilityLabel("自定义颜色")
+        colorWell.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        row.addArrangedSubview(colorWell)
+        row.addArrangedSubview(thickness)
+        thickness.onBegin = { [weak self] in self?.canvas?.beginStyleChange() }
+        thickness.onChange = { [weak self] in self?.canvas?.chooseSize($0) }
+        thickness.onEnd = { [weak self] in self?.canvas?.finishStyleChange() }
+    }
+
+    required init?(coder: NSCoder) { nil }
+    var preferredSize: CGSize { CGSize(width: ceil(row.fittingSize.width) + 20, height: 44) }
+    func bind(to canvas: AnnotationCanvas) { self.canvas = canvas; refresh() }
+
+    func refresh() {
+        guard let canvas, let tool = canvas.tool else { colorWell.closePicker(); return }
+        if tool == .mosaic { colorWell.closePicker() }
+        let style = canvas.style
+        for (index, button) in colors.enumerated() {
+            button.state = style.color == AnnotationColor.presets[index].1 ? .on : .off
+            button.isHidden = tool == .mosaic
+        }
+        colorWell.isHidden = tool == .mosaic
+        if colorWell.color != style.color.nsColor { colorWell.color = style.color.nsColor }
+        thickness.configure(tool: tool, value: style.points, range: tool.pointRange)
+    }
+
+    func setBusy(_ busy: Bool) {
+        for case let control as NSControl in row.arrangedSubviews { control.isEnabled = !busy }
+    }
+
+    func releaseResources() {
+        thickness.releaseResources()
+        colorWell.closePicker()
+        canvas = nil
+    }
+
+    @objc private func colorChanged(_ sender: NSButton) {
+        thickness.finishInteraction()
+        canvas?.chooseColor(AnnotationColor.presets[sender.tag].1)
+    }
+    @objc private func customColorChanged() {
+        thickness.finishInteraction()
+        canvas?.chooseColor(AnnotationColor(colorWell.color))
+    }
+}
+
+/// The standard picker must stay above the full-screen capture panel. Restore
+/// the shared panel's level when this session relinquishes it.
+@MainActor
+private final class ScreenshotColorWell: NSColorWell {
+    private var previousLevel: NSWindow.Level?
+    override func activate(_ exclusive: Bool) {
+        let panel = NSColorPanel.shared
+        if previousLevel == nil { previousLevel = panel.level }
+        panel.level = NSWindow.Level(rawValue: (window?.level.rawValue ?? NSWindow.Level.screenSaver.rawValue) + 1)
+        super.activate(exclusive)
+    }
+    func closePicker() {
+        guard let previousLevel else { return }
+        deactivate()
+        NSColorPanel.shared.orderOut(nil)
+        NSColorPanel.shared.level = previousLevel
+        self.previousLevel = nil
+    }
+}

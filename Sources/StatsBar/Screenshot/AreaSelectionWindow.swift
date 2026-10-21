@@ -119,6 +119,7 @@ final class SelectionOverlayView: NSView {
     private let scale: CGFloat
     private(set) var selection: CGRect?
     let toolbar = ScreenshotToolbar()
+    let options = AnnotationOptionsBar()
     private let chrome = SelectionChromeView()
     private var message: String?
     private(set) var isBusy = false
@@ -142,12 +143,17 @@ final class SelectionOverlayView: NSView {
         canvas.onStateChange = { [weak self] in
             guard let self else { return }
             self.toolbar.refresh()
+            self.options.refresh()
+            self.layoutTools()
             self.window?.invalidateCursorRects(for: self)
         }
         chrome.owner = self
         chrome.frame = bounds
         chrome.autoresizingMask = [.width, .height]
         addSubview(chrome)
+        options.bind(to: canvas)
+        options.isHidden = true
+        addSubview(options)
         toolbar.bind(to: canvas)
         toolbar.isHidden = true
         toolbar.onAction = { [weak self] action in self?.onAction?(action) }
@@ -163,7 +169,9 @@ final class SelectionOverlayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        if !toolbar.isHidden, toolbar.frame.contains(local) { return super.hitTest(point) }
+        if (!toolbar.isHidden && toolbar.frame.contains(local)) || (!options.isHidden && options.frame.contains(local)) {
+            return super.hitTest(point)
+        }
         guard !isBusy, let selection else { return self }
         if handle(at: local, selection: selection) != nil || isBorder(local, selection: selection) { return self }
         guard selection.contains(local) else { return self }
@@ -286,11 +294,22 @@ final class SelectionOverlayView: NSView {
             canvas.frame = rect
             canvas.setSourceRect(CGRect(x: rect.minX * scale, y: rect.minY * scale,
                 width: rect.width * scale, height: rect.height * scale))
-            toolbar.frame = SelectionGeometry.toolbarFrame(selection: rect, size: toolbar.preferredSize, bounds: bounds)
+            layoutTools()
         }
+        layoutTools()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         chrome.needsDisplay = true
+    }
+
+    private func layoutTools() {
+        options.isHidden = selection == nil || canvas.tool == nil
+        if options.isHidden { options.thickness.finishInteraction() }
+        guard let selection else { return }
+        let frames = SelectionGeometry.toolbarFrames(selection: selection, primary: toolbar.preferredSize,
+            secondary: options.isHidden ? nil : options.preferredSize, bounds: bounds)
+        toolbar.frame = frames.primary
+        if let frame = frames.secondary { options.frame = frame }
     }
 
     private func handle(at point: CGPoint, selection: CGRect) -> SelectionHandle? {
@@ -315,11 +334,12 @@ final class SelectionOverlayView: NSView {
         return canvas.renderer.export(canvas.document.objects)
     }
 
-    func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy) }
+    func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy); options.setBusy(busy) }
     func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true }
 
     func releaseResources() {
         frozen = nil
+        options.releaseResources()
         canvas.releaseResources()
         onAction = nil
         onCancel = nil
