@@ -333,3 +333,12 @@
 - ScreenshotEngine 仅触发时运行：CGPreflight/CGRequest 权限路径；缺权限一次请求和中文引导、设置直达与重启提示。鼠标屏幕选区，松手完成，Esc/右键取消并拆除视图和窗口。
 - 按该屏全局 frame / backingScaleFactor 换算 display-local top-left 像素矩形；SCK sourceRect 按 SDK 要求用 point，width/height 用原生像素。orderOut 后等 compositor 100ms，同时用 SCContentFilter 排除 overlay ID。无常驻轮询。
 - swift build 与独立真实源码坐标 harness 通过：1×/2×、200×100pt → 400×200px、负坐标/上方副屏、越界裁剪和空选区。最初误用 NSBezierPath.fill(using:) 编译失败，改成 NSRect.fill(using:) 修复。新 SDK 对既有 NetworkIPInfoCard 的 Combine 隐式导入发出 warning，补显式 import Combine 以满足零警告要求。权限/真实多屏与内容对位留待最终桌面验收。
+
+
+## 2026-10-21 截图与钉图：提交 2（悬浮条与钉图）
+
+- 裁剪 Shotnix PinnedWindow 与 QuickAccessOverlay，仅保留四动作条与无边框 nonactivating 浮窗，附上游 MIT 原文；删除自有 Settings/History/Hotkeys/Annotation 依赖。无弹簧或入场动画。
+- 悬浮条在选区右下附近按 visibleFrame 钳制；单次 6 秒 Timer（仅窗口存在时），Esc/关闭清理；复制/保存后台 PNG 编码，完成态 0.9 秒后消失；失败显示反馈，钉图满 10 张提示且不执行。保存到 ~/Pictures，独占写入防同秒覆盖，冲突追加 _1/_2。
+- 钉图 .floating + canJoinAllSpaces/fullScreenAuxiliary，可拖动，采用上游 resizable + aspectRatio 拖边角等比缩放；右键原生菜单仅复制/保存/关闭。每张仅持有同一 ScreenshotImage/CGImage，视图直接绘制原图，不生成缩放位图；关闭清空 image、contentView 和管理器引用，无历史或自动落盘。
+- swift build 通过无 warning。独立 harness 编译真实源码，验证上限/拒绝第 11 张、关闭弱引用释放与槽位复用、30 次选区 Esc/右键取消（完成仅一次、窗口及视图拆除）、松手全局 200×100pt 选区、PNG 400×200px 往返、Pictures 同秒两文件及内容、剪贴板 PNG、悬浮条边缘位置/6 秒超时/Esc 清理，全部通过；测试保存文件已删除。
+- 最初调用 beginSheetModal 命中 async 重载，改用显式 completionHandler 修复；临时 harness 的 throwing precondition 改为先读 Data 后断言。真机拖动/拖角缩放/跨桌面、在其他 app 粘贴和 RSS 仍待交互验收；程序窗口测试不等于物理鼠标测试。
