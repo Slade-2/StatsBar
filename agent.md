@@ -443,3 +443,13 @@
 - 文字按钮用模板T字形避免textformat符号本地化成“格式”，提示/无障碍为“文字”，其余工具不改。
 - 双击单独核查：632e14c实际在AreaSelectionWindow/AnnotationCanvas已有clickCount分支，与反馈“全仓没有”不符，已在commentary说明；缺陷是工具激活时也完成。本轮明确补齐两处无工具条件、文字优先重编、进行中拖动保护，继续调用原onAction(.copy)出口。最终还会通过Controller注入会话核验合成PNG/剪贴板/关闭，不把单回调当端到端验收。
 - swift build与CoreChecks实际源码harness通过（0warning）：非数值框画布滚轮对箭头/文字/打码同步pt与undo；文字四角16→24pt且一撤销还原；无工具双击完成、文字重编、箭头激活及拖动中不完成，模板T标签正确。临时NSEvent子类首轮漏覆写hasPreciseScrollingDeltas导致探针访问空底层事件崩溃，补齐测试事件属性后通过；产品无编译错误，未改产品绕过。
+
+
+## 2026-10-21 截图修复轮3：提交9（钉图热键与保存目录）
+
+- ScreenshotSettings增pinHotkey默认⌥⌘P、saveDirectory默认~/Pictures，decodeIfPresent并schema7→8自动回写。截图页两热键录制复用原规则/录制暂停，保存目录NSOpenPanel仅选文件夹+恢复默认。三个setter对另两功能按keyCode/modifiers（忽略显示标签）拒绝冲突，加载异常配置时注册优先级避免同时触发。
+- AppDelegate独立pin HotKey实例注册/注销/暂停/换键，跟随截图总开关。会话有选区走原合成钉图出口；无选区提示先选区，不误读剪贴板；无会话读PNG/TIFF/JPEG/NSImage可解码内容，按主屏backing scale给pointSize并走原Store尺寸钳制。无图/10张上限非模态短HUD，不改钉图拖动/缩放/图像持有行为。
+- ScreenshotOutput.save接目录参数；自定义目录不存在/非目录/不可写或实际写失败回退~/Pictures；原独占同秒加序号规则保留。截图与钉图右键保存都传当前设置目录，成功HUD始终注明实际保存目录（包括回退）。HUD仅展示期间有一次性1.8秒收尾，无常驻轮询。
+- swift build（0warning）、Settings/IO/Registration源码harness通过：隔离UserDefaults v7→8保留全部原设置并回写/重载；三方冲突拒绝不改配置；实际AppDelegate+已编译HotKey实例换键旧对象释放、开关、录制暂停与handler门控、加载冲突单路注册；纯文本HUD/PNG主屏scale钉图/带标注会话钉图/10张与释放；新目录/同秒序号/删除后回退和HUD实际Pictures路径。
+- 双击独立端到端验证已通过：无工具选区内部clickCount2驱动真实Controller→合成含矩形PNG→剪贴板逐字节相同且session关闭；位置在AreaSelectionWindow.mouseDown/AnnotationCanvas.mouseDown，优先级详见提交8及最终报告。
+- 临时IO夹具首次用带/不带目录标志URL直接比较导致断言失败，改比较标准path后通过，产品目录正确；临时Hotkey harness直接临时对象调用产生weak生命周期warning，改持有delegate后最终0warning。生产未遇编译错误。所有保存测试文件已删，失败夹具仅留OS临时目录待收尾清理，不含用户数据。

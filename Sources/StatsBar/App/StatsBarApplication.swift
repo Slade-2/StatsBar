@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appliedHotkey: HotkeyConfig?
     private let screenshotController = ScreenshotController()
     private var screenshotHotKey: HotKey?
+    private var pinHotKey: HotKey?
+    private var appliedPinHotkey: HotkeyConfig?
     private var appliedScreenshotHotkey: HotkeyConfig?
     private var recordingCancellable: AnyCancellable?
     private var settingsCancellable: AnyCancellable?
@@ -63,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.radialHotKey?.isPaused = recording
                     self?.screenshotHotKey?.isPaused = recording
+                    self?.pinHotKey?.isPaused = recording
                 }
             }
         tokenUsageStore.applyEnabled(settingsStore.settings.tokenUsageEnabled)
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         screenshotHotKey = nil
+        pinHotKey = nil
         screenshotController.closeAll()
         monitor.setProcessSamplingEnabled(false)
         monitor.setNetworkProcessSamplingEnabled(false)
@@ -122,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyScreenshot(_ settings: AppSettings) {
+        screenshotController.configure(saveDirectory: settings.screenshot.saveDirectory)
+        applyPinHotkey(settings)
         // Old v6 configs may already use ⌥⌘A for the launcher. Preserve that
         // binding and suppress the new one until the user chooses a distinct key.
         let conflicts = settings.radialLauncher.enabled
@@ -149,4 +155,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screenshotHotKey = hotKey
         appliedScreenshotHotkey = config
     }
+
+    private func applyPinHotkey(_ settings: AppSettings) {
+        let config = settings.screenshot.pinHotkey
+        guard settings.screenshot.enabled, config.rejectionMessage == nil,
+              !config.matches(settings.screenshot.hotkey), !config.matches(settings.radialLauncher.hotkey) else {
+            pinHotKey = nil; appliedPinHotkey = nil; return
+        }
+        guard appliedPinHotkey != config else { return }
+        pinHotKey = nil
+        let hotKey = HotKey(carbonKeyCode: config.keyCode, carbonModifiers: config.carbonModifiers)
+        hotKey.keyDownHandler = { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.settingsStore.isRecordingHotkey == false else { return }
+                self?.radialPanelController?.hide()
+                self?.screenshotController.pin()
+            }
+        }
+        hotKey.isPaused = settingsStore.isRecordingHotkey
+        pinHotKey = hotKey; appliedPinHotkey = config
+    }
+
 }

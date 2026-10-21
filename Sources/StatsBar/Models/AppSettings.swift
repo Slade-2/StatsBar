@@ -233,18 +233,24 @@ struct NetworkDetailSettings: Codable, Equatable {
 struct ScreenshotSettings: Codable, Equatable {
     var enabled = true
     var hotkey = HotkeyConfig.screenshotDefault
+    var pinHotkey = HotkeyConfig.pinDefault
+    var saveDirectory = "~/Pictures"
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
         case enabled
         case hotkey
+        case pinHotkey
+        case saveDirectory
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .screenshotDefault
+        pinHotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .pinHotkey) ?? .pinDefault
+        saveDirectory = try container.decodeIfPresent(String.self, forKey: .saveDirectory) ?? "~/Pictures"
     }
 }
 
@@ -353,7 +359,7 @@ final class SettingsStore: ObservableObject {
     @Published var isRecordingHotkey = false
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 7
+    private static let schemaVersion = 8
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
@@ -411,11 +417,30 @@ final class SettingsStore: ObservableObject {
         return nil
     }
 
+    var pinHotkeyIssue: String? {
+        let key = settings.screenshot.pinHotkey
+        if let error = key.rejectionMessage { return error }
+        if key.matches(settings.screenshot.hotkey) || key.matches(settings.radialLauncher.hotkey) {
+            return "钉图快捷键与截图或径向菜单重复，未生效，请重新录制。"
+        }
+        return nil
+    }
+
+    func setPinHotkey(_ config: HotkeyConfig) -> String? {
+        if let error = config.rejectionMessage { return error }
+        guard !config.matches(settings.screenshot.hotkey), !config.matches(settings.radialLauncher.hotkey) else {
+            return "与截图或径向菜单快捷键冲突，未保存，请换一个组合。"
+        }
+        update { $0.screenshot.pinHotkey = config }
+        return nil
+    }
+
     func setScreenshotHotkey(_ config: HotkeyConfig) -> String? {
         if let message = config.rejectionMessage { return message }
         guard !config.matches(settings.radialLauncher.hotkey) else {
             return "与径向菜单快捷键冲突，未保存，请换一个组合。"
         }
+        guard !config.matches(settings.screenshot.pinHotkey) else { return "与钉图快捷键冲突，未保存，请换一个组合。" }
         update { $0.screenshot.hotkey = config }
         return nil
     }
@@ -425,6 +450,7 @@ final class SettingsStore: ObservableObject {
         guard !config.matches(settings.screenshot.hotkey) else {
             return "与截图快捷键冲突，未保存，请换一个组合。"
         }
+        guard !config.matches(settings.screenshot.pinHotkey) else { return "与钉图快捷键冲突，未保存，请换一个组合。" }
         update { $0.radialLauncher.hotkey = config }
         return nil
     }

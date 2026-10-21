@@ -29,12 +29,13 @@ import AppKit
 @MainActor
 final class PinnedScreenshotStore {
     static let limit = 10
+    var saveDirectory = "~/Pictures"
     private(set) var windows: [PinnedWindow] = []
 
     @discardableResult
     func pin(_ image: ScreenshotImage, at rect: CGRect, on screen: NSScreen) -> Bool {
         guard windows.count < Self.limit else { return false }
-        let window = PinnedWindow(image: image, at: rect, on: screen)
+        let window = PinnedWindow(image: image, at: rect, on: screen, saveDirectory: { [weak self] in self?.saveDirectory ?? "~/Pictures" })
         window.onClose = { [weak self, weak window] in
             self?.windows.removeAll { $0 === window }
         }
@@ -53,8 +54,11 @@ final class PinnedWindow: NSPanel {
     var onClose: (() -> Void)?
     private let imageView: DraggablePinnedImageView
     private var outputTask: Task<Void, Never>?
+    private let saveDirectory: () -> String
+    private var hud: ScreenshotHUD?
 
-    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen) {
+    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, saveDirectory: @escaping () -> String = { "~/Pictures" }) {
+        self.saveDirectory = saveDirectory
         let visible = screen.visibleFrame
         let scale = min(1, min(visible.width / image.pointSize.width, visible.height / image.pointSize.height))
         let size = CGSize(width: image.pointSize.width * scale, height: image.pointSize.height * scale)
@@ -114,10 +118,17 @@ final class PinnedWindow: NSPanel {
 
     private func export(save: Bool) {
         guard outputTask == nil, let image = imageView.image else { return }
+        let directory = saveDirectory()
         outputTask = Task { [weak self] in
             defer { self?.outputTask = nil }
             do {
-                if save { _ = try await ScreenshotOutput.save(image) }
+                if save {
+                    let url = try await ScreenshotOutput.save(image, directory: directory)
+                    guard let self, !Task.isCancelled, let screen = self.screen ?? NSScreen.main else { return }
+                    self.hud?.close()
+                    self.hud = ScreenshotHUD(message: "已保存至 \(url.deletingLastPathComponent().path)", on: screen)
+                    self.hud?.show()
+                }
                 else { try await ScreenshotOutput.copy(image) }
             } catch {
                 guard let self, self.isVisible, !Task.isCancelled else { return }
@@ -132,6 +143,7 @@ final class PinnedWindow: NSPanel {
     override func close() {
         outputTask?.cancel()
         outputTask = nil
+        hud?.close(); hud = nil
         imageView.image = nil
         contentView = nil
         orderOut(nil)

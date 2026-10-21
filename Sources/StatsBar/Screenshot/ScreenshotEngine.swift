@@ -51,6 +51,7 @@ final class ScreenshotEngine {
     var onCapture: ((CGImage, CGRect, NSScreen) -> Void)?
     private var captureTask: Task<Void, Never>?
     private var isBusy = false
+    var isCapturing: Bool { isBusy }
 
     func trigger() {
         guard !isBusy else { return }

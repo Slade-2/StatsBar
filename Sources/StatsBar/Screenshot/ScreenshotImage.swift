@@ -12,6 +12,22 @@ final class ScreenshotImage: @unchecked Sendable {
         self.pointSize = pointSize
     }
 
+    @MainActor
+    static func fromPasteboard(_ pasteboard: NSPasteboard = .general, scale: CGFloat) -> ScreenshotImage? {
+        var image: CGImage?
+        for type in [NSPasteboard.PasteboardType.png, .tiff, NSPasteboard.PasteboardType("public.jpeg")] {
+            if let data = pasteboard.data(forType: type), let source = CGImageSourceCreateWithData(data as CFData, nil),
+               let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) { image = decoded; break }
+        }
+        if image == nil, let native = NSImage(pasteboard: pasteboard) {
+            image = native.representations.compactMap { ($0 as? NSBitmapImageRep)?.cgImage }
+                .max { $0.width * $0.height < $1.width * $1.height }
+                ?? native.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        guard let image else { return nil }
+        return ScreenshotImage(cgImage: image, pointSize: CGSize(width: CGFloat(image.width) / max(1, scale), height: CGFloat(image.height) / max(1, scale)))
+    }
+
     func pngData() throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
@@ -34,15 +50,28 @@ enum ScreenshotOutput {
         }
     }
 
-    static func save(_ image: ScreenshotImage) async throws -> URL {
+    static func save(_ image: ScreenshotImage, directory: String = "~/Pictures") async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
-            try savePNG(image.pngData(), date: Date())
+            try savePNG(image.pngData(), date: Date(), directory: directory)
         }.value
     }
 
-    static func savePNG(_ data: Data, date: Date) throws -> URL {
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    static func savePNG(_ data: Data, date: Date, directory path: String = "~/Pictures") throws -> URL {
+        let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures", isDirectory: true).standardizedFileURL
+        let expanded = (path as NSString).expandingTildeInPath
+        let preferred = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        if expanded.hasPrefix("/"), preferred != fallback,
+           FileManager.default.fileExists(atPath: preferred.path, isDirectory: &isDirectory), isDirectory.boolValue,
+           FileManager.default.isWritableFile(atPath: preferred.path) {
+            do { return try writePNG(data, date: date, directory: preferred) }
+            catch { /* An actual write may still fail after the writable preflight. */ }
+        }
+        try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+        return try writePNG(data, date: date, directory: fallback)
+    }
+
+    private static func writePNG(_ data: Data, date: Date, directory: URL) throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"

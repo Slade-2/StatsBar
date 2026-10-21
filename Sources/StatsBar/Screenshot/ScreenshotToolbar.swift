@@ -50,7 +50,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
         redoButton = addButton("arrow.uturn.forward", help: "重做 ⌘⇧Z", action: #selector(redoAction))
         addSeparator()
         addButton("pin", help: "钉图", action: #selector(pin))
-        addButton("square.and.arrow.down", help: "保存到 ~/Pictures", action: #selector(save))
+        addButton("square.and.arrow.down", help: "保存到设置目录", action: #selector(save))
         addButton("xmark", help: "取消（Esc / 右键）", action: #selector(cancel))
         addButton("checkmark", help: "完成并复制", action: #selector(copyImage))
     }

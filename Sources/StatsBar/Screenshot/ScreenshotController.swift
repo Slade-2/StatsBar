@@ -5,6 +5,8 @@ final class ScreenshotController {
     private let engine = ScreenshotEngine()
     private let pins = PinnedScreenshotStore()
     private var session: AreaSelectionWindow?
+    private var saveDirectory = "~/Pictures"
+    private var hud: ScreenshotHUD?
     private var outputTask: Task<Void, Never>?
 
     init() {
@@ -22,6 +24,34 @@ final class ScreenshotController {
         }
     }
 
+    func configure(saveDirectory: String) {
+        self.saveDirectory = saveDirectory
+        pins.saveDirectory = saveDirectory
+    }
+
+    func pin() {
+        if let session {
+            guard session.captureRect != nil else { session.selectionView?.showMessage("请先选择截图区域"); return }
+            if let screen = session.screen ?? NSScreen.main { perform(.pin, on: screen) }
+            return
+        }
+        guard let screen = NSScreen.main else { return }
+        guard !engine.isCapturing else { showHUD("请先选择截图区域", on: screen); return }
+        guard pins.windows.count < PinnedScreenshotStore.limit else { showHUD("钉图已达上限（10 张）", on: screen); return }
+        guard let image = ScreenshotImage.fromPasteboard(scale: screen.backingScaleFactor) else {
+            showHUD("剪贴板没有图片", on: screen); return
+        }
+        let visible = screen.visibleFrame
+        let rect = CGRect(x: visible.midX - min(image.pointSize.width, visible.width) / 2,
+                          y: visible.midY - min(image.pointSize.height, visible.height) / 2,
+                          width: image.pointSize.width, height: image.pointSize.height)
+        pins.pin(image, at: rect, on: screen)
+    }
+
+    private func showHUD(_ message: String, on screen: NSScreen) {
+        hud?.close(); hud = ScreenshotHUD(message: message, on: screen); hud?.show()
+    }
+
     func trigger() {
         if let session { session.show(); return }
         engine.trigger()
@@ -34,7 +64,7 @@ final class ScreenshotController {
         session = nil
     }
 
-    func closeAll() { cancelCapture(); pins.closeAll() }
+    func closeAll() { cancelCapture(); pins.closeAll(); hud?.close(); hud = nil }
 
     private func perform(_ action: ScreenshotAction, on screen: NSScreen) {
         guard outputTask == nil, let window = session, let view = window.selectionView,
@@ -49,10 +79,15 @@ final class ScreenshotController {
             return
         }
         view.setBusy(true)
+        let directory = saveDirectory
         outputTask = Task { [weak self, weak window, weak view] in
             defer { self?.outputTask = nil }
             do {
-                if action == .save { _ = try await ScreenshotOutput.save(image) }
+                if action == .save {
+                    let url = try await ScreenshotOutput.save(image, directory: directory)
+                    guard !Task.isCancelled else { return }
+                    self?.showHUD("已保存至 \(url.deletingLastPathComponent().path)", on: screen)
+                }
                 else { try await ScreenshotOutput.copy(image) }
                 guard !Task.isCancelled else { return }
                 window?.close()
