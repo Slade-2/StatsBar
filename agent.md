@@ -305,3 +305,22 @@
 - 最终 clean `swift build`、`swift build -c release`、`scripts/build-app.sh release`、严格签名、`git diff --check` 通过，0 warning。独立脚本验证旧配置插入与隐藏持久化、本机 local IP/掩码/网关/DNS 与 networksetup/scutil 一致、公网 IPv4 请求成功及断网缓存失效；本机公网 IPv6 DNS 不可达，符合 best effort。
 - 同样从 `.app` 启动、无弹窗时 25 秒累计 CPU：原 main 进程 4.52%，最终分支进程 4.08%；短时结果未见回退，不代表长期严格一致。代码走查确认只有卡片 onAppear 与手动按钮能发起公网请求，隐藏/关闭后取消进行中的请求；未使用代理抓包。
 - 首次构建遇到 SystemConfiguration Router 常量名和泛型 ID 推断错误，改用 `kSCPropNetIPv4Router`、`rawValue` 后通过；临时配置测试脚本有多行字符串语法错误，修正后测试通过。真机弹窗视觉、逐行剪贴板、关 Wi-Fi/恢复、用户旧配置实际启动路径与浏览器公网 IP 对比待用户验收。
+
+## 2026-10-15 CPU/GPU 状态栏字号
+
+- 从最新 main/origin/main `69eb03b8` 新建 `codex/statusbar-font-drag-anim`，按字号、拖动动画两主题提交；停在分支等待用户测试，不推送、不合并。
+- CPU/GPU 双行改用与网络相同的 9pt medium SF Mono；仍由同一字体测宽和绘制，保留完整 ascender/descender/leading 行盒与上下各 1pt。内存、硬盘、Tokens 及 symbol 尺寸不变。
+- CPU/GPU 数字域补齐至三位，避免个位数与 100% 切换改变项宽；占位 -- 同宽。
+- clean debug、release、App 打包与严格签名通过，0 warning；使用从实际源码提取的绘制方法核对 CPU/网络字体相等，0/9/44/99/100%/-- 均为 40×26pt，生成位图自查完整百分号及居中。真实状态栏观感与 10 秒项宽观察仍待真机验收。
+- 原生 UI 工具读取正式 App 时连接中断（native pipe closed），未能操作状态栏；没有将离屏位图当作真机截图。工作区原有 agent.md 分支清理记录保持未提交。
+
+## 2026-10-15 预览拖动跟随与让位动画
+
+- 仅修改共享 DetailCardPreviewPane：拖动使用手势纵向位移，并补偿重排产生的布局位移；保留 zIndex、1.01 放大、阴影及等高布局占位。拖动开始冻结未变换的卡片高度，按当前逻辑顺序计算布局槽位，继续使用指针 Y 跨相邻卡中线判定，避免渲染偏移和动画中的 frame 干扰判断。
+- 其他卡片以 response 0.25 秒 spring 让位，松手 offset 动画归零并沿用 onEnded 单次提交；GestureState 取消路径复位、回滚且不提交，离开页面清理状态。visibleCards 拖动期间忽略更新的 guard 保留。Reduce Motion 时让位/落位无动画，跟随偏移正常。
+- 最终再次 clean swift build、swift build -c release、scripts/build-app.sh release、严格签名、git diff --check 全部通过，产品日志 0 warning / 0 error。
+- 忽略目录 build/verification/statusbar-font-drag-anim 内临时副本通过 NSHostingView 安装真实共享组件、注入与原手势一致的更新代码：验证三张不同高度卡片跨中线边界、拖动补偿、20 次来回换位、松手单次提交、取消回滚，以及硬盘两卡上下边界。另在副本注入 Reduce Motion=true 验证动画为 nil 且跟随及排序逻辑不变；未修改产品环境读取。
+- main 与分支均由 open .app 启动，预热 8 秒、各 2×15 秒累计 CPU：main 11.06/5.26%（均值 8.16%），分支 4.26/4.46%（均值 4.36%）；未见增长，但短时样本及扫描缓存预热差异不能证明长期严格一致。原始记录在 idle.json。
+- 验证阶段错误：首次基线构建工作目录尚不存在，先创建后重跑通过；测试副本试图写入只读 accessibilityReduceMotion Environment 编译失败，改为仅在副本注入布尔值后通过。离屏 cacheDisplay 动画抓帧结果不可靠，未作动画观感通过依据。
+- 原生 UI 工具重置后曾读取正式 App 弹窗，但 bundle ID 因历史验证副本重复而歧义，完整路径读取后后续操作又 timeoutReached；未完成真实网络/硬盘鼠标拖动、弹窗与预览顺序一致性、状态栏截图与 10 秒观察、真实系统 Reduce Motion 开关验收，需用户测试。产品源码不含探针、无新增轮询或计时器。
+- 两个主题各一提交，停在 codex/statusbar-font-drag-anim，不推送、不合并；保留原先未提交的 agent.md 分支清理记录。

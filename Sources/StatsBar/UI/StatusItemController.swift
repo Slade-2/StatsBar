@@ -609,8 +609,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             // Include the complete font line box and 1pt above/below each row.
             let lineHeight = ceil(font.ascender - font.descender + font.leading) + 2
             return twoLineStatusImage(
-                top: paddedStatusPercentage(cpu),
-                bottom: paddedStatusPercentage(gpu),
+                top: String(repeating: " ", count: max(0, 4 - cpu.count)) + cpu,
+                bottom: String(repeating: " ", count: max(0, 4 - gpu.count)) + gpu,
                 font: font,
                 lineHeight: lineHeight,
                 textPadding: 1,
@@ -844,9 +844,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func statusFont(for metric: MonitorMetric) -> NSFont {
         switch metric {
-        case .network:
+        case .cpu, .network:
             return .monospacedSystemFont(ofSize: 9, weight: .medium)
-        case .cpu, .memory, .disk:
+        case .memory, .disk:
             return .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         }
     }
