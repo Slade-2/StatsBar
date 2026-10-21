@@ -7,6 +7,7 @@ final class AnnotationOptionsBar: NSVisualEffectView {
     private let row = NSStackView()
     private var colors: [NSButton] = []
     private let colorWell = ScreenshotColorWell()
+    private let modes = NSSegmentedControl()
     let thickness = AnnotationThicknessControl()
 
     init() {
@@ -21,6 +22,12 @@ final class AnnotationOptionsBar: NSVisualEffectView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             row.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+        modes.segmentCount = AnnotationRedactionMode.allCases.count
+        modes.trackingMode = .selectOne
+        for mode in AnnotationRedactionMode.allCases { modes.setLabel(mode.title, forSegment: mode.rawValue) }
+        modes.target = self; modes.action = #selector(modeChanged)
+        modes.setAccessibilityLabel("打码模式")
+        row.addArrangedSubview(modes)
         for (index, preset) in AnnotationColor.presets.enumerated() {
             let swatch = NSImage(size: CGSize(width: 16, height: 16), flipped: false) { rect in
                 let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
@@ -53,14 +60,16 @@ final class AnnotationOptionsBar: NSVisualEffectView {
     func refresh() {
         guard let canvas, let tool = canvas.tool else { colorWell.closePicker(); return }
         if tool == .mosaic { colorWell.closePicker() }
+        modes.isHidden = tool != .mosaic
         let style = canvas.style
+        modes.selectedSegment = style.redactionMode.rawValue
         for (index, button) in colors.enumerated() {
             button.state = style.color == AnnotationColor.presets[index].1 ? .on : .off
             button.isHidden = tool == .mosaic
         }
         colorWell.isHidden = tool == .mosaic
         if colorWell.color != style.color.nsColor { colorWell.color = style.color.nsColor }
-        thickness.configure(tool: tool, value: style.points, range: tool.pointRange)
+        thickness.configure(tool: tool, value: style.points, range: canvas.pointRange, redactionMode: style.redactionMode)
     }
 
     func setBusy(_ busy: Bool) {
@@ -73,6 +82,10 @@ final class AnnotationOptionsBar: NSVisualEffectView {
         canvas = nil
     }
 
+    @objc private func modeChanged() {
+        thickness.finishInteraction()
+        if let mode = AnnotationRedactionMode(rawValue: modes.selectedSegment) { canvas?.chooseRedactionMode(mode) }
+    }
     @objc private func colorChanged(_ sender: NSButton) {
         thickness.finishInteraction()
         canvas?.chooseColor(AnnotationColor.presets[sender.tag].1)

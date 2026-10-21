@@ -24,6 +24,7 @@ SOFTWARE.
 
 // Adapted from OMARVII/Shotnix at 1658678; four-tool subset.
 import AppKit
+import CoreImage
 
 /// Reduced from Shotnix's shared editor/export renderer. Contexts use top-left
 /// pixel coordinates. The view's fit transform never enters the export path.
@@ -32,6 +33,9 @@ final class AnnotationRenderer {
     private var image: ScreenshotImage?
     private(set) var sourceRect: CGRect
     private var mosaicCache: [UUID: (object: AnnotationObject, rect: CGRect, tile: CGImage)] = [:]
+
+    private var blurContext: CIContext?
+    private var blurCache: (object: AnnotationObject, rect: CGRect, tile: CGImage)?
 
     init(image: ScreenshotImage) {
         self.image = image
@@ -45,11 +49,15 @@ final class AnnotationRenderer {
         guard !next.isNull, !next.isEmpty, next != sourceRect else { return }
         sourceRect = next
         mosaicCache.removeAll()
+        blurCache = nil
     }
 
     func releaseSource() {
         image = nil
         mosaicCache.removeAll()
+        blurCache = nil
+        blurContext?.clearCaches()
+        blurContext = nil
     }
 
     func draw(_ objects: [AnnotationObject], in context: CGContext) {
@@ -58,8 +66,9 @@ final class AnnotationRenderer {
         context.saveGState()
         context.clip(to: bounds)
         Self.drawUpright(visible, in: bounds, context: context)
-        let ids = Set(objects.filter { $0.tool == .mosaic }.map(\.id))
+        let ids = Set(objects.filter { $0.tool == .mosaic && $0.redactionMode == .mosaic }.map(\.id))
         mosaicCache = mosaicCache.filter { ids.contains($0.key) }
+        if !objects.contains(where: { $0.id == blurCache?.object.id && $0.redactionMode == .blur }) { blurCache = nil }
         for object in objects {
             switch object.tool {
             case .arrow: drawArrow(object, in: context)
@@ -76,7 +85,7 @@ final class AnnotationRenderer {
                     attributes: [.font: NSFont.systemFont(ofSize: object.size, weight: .semibold),
                                  .foregroundColor: object.color.nsColor])
                 NSGraphicsContext.restoreGraphicsState()
-            case .mosaic: drawMosaic(object, bounds: bounds, in: context)
+            case .mosaic: drawRedaction(object, bounds: bounds, in: context)
             }
         }
         context.restoreGState()
@@ -135,11 +144,17 @@ final class AnnotationRenderer {
         context.restoreGState()
     }
 
-    private func drawMosaic(_ object: AnnotationObject, bounds: CGRect, in context: CGContext) {
+    private func drawRedaction(_ object: AnnotationObject, bounds: CGRect, in context: CGContext) {
         let rect = object.rect.integral.intersection(bounds)
         guard !rect.isNull, !rect.isEmpty else { return }
         let tile: CGImage?
-        if let cached = mosaicCache[object.id], cached.object == object, cached.rect == rect {
+        if object.redactionMode == .blur {
+            if let cached = blurCache, cached.object == object, cached.rect == rect { tile = cached.tile }
+            else {
+                tile = makeBlur(rect: rect, radius: object.size)
+                blurCache = tile.map { (object, rect, $0) }
+            }
+        } else if let cached = mosaicCache[object.id], cached.object == object, cached.rect == rect {
             tile = cached.tile
         } else {
             tile = makeMosaic(rect: rect, block: object.size)
@@ -156,6 +171,18 @@ final class AnnotationRenderer {
             Self.drawUpright(tile, in: rect, context: context)
         }
         context.restoreGState()
+    }
+
+    private func makeBlur(rect: CGRect, radius: CGFloat) -> CGImage? {
+        guard let image, let crop = image.cgImage.cropping(to: rect.offsetBy(dx: sourceRect.minX, dy: sourceRect.minY)) else { return nil }
+        // Crop FIRST, then clamp this region's edges. No filter sample can pull
+        // pixels from outside the selected redaction, including its border.
+        let source = CIImage(cgImage: crop)
+        let blurred = source.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: source.extent)
+        if blurContext == nil { blurContext = CIContext(options: [.cacheIntermediates: false]) }
+        // Cache at most one processed blur region, never another original frame.
+        return blurContext?.createCGImage(blurred, from: source.extent)
     }
 
     private func makeMosaic(rect: CGRect, block: CGFloat) -> CGImage? {

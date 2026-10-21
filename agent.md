@@ -410,3 +410,11 @@
 - 删除AnnotationWeight及全部旧三档映射，值对象保存sRGB颜色与原生像素size，Canvas统一points×pixelsPerPoint。默认箭头/框3pt、字16pt、马赛克12pt，对应范围1–20/8–96/2–60。统一AnnotationThicknessControl预览+pt数值，滚轮1pt/事件、精细delta累计10才走一步，单事件最多1步并钳制；只在滚动期间用300ms一次性任务收尾。Document沿用数组快照，增加连续修改前后两个快照合一，实时预览不生成图像副本，不新增空闲轮询。
 - swift build与真实源码OptionsChecks通过，0warning：一级10按钮无旧控件、每工具互不串值、自定义色单次undo、5pt→10px、连续滚动一次undo、精细delta/极值、fieldEditor身份/中文marked text透明、保留输入时改色字号/光标、二级下/上/内邻接与事件优先、重选清历史、原生尺寸与关闭释放。
 - 产品未遇编译错误；临时harness首次对可选markedTextAttributes漏解包导致编译错误，按真实SDK可选类型修正后通过。截图取证、模糊和箭头三点及最终clean/release/CPU验证留后两提交。源码实际只有矩形/打码包围框与移动，缺缩放柄，已向用户说明提交7补上区域对象手柄以满足验收。
+
+
+## 2026-10-21 截图修复轮2：提交6（马赛克/模糊双模式）
+
+- 打码对象新增redactionMode（默认.mosaic，省略字段的现有构造仍为像素化）；size继续原生像素。二级菜单用马赛克/模糊分段与同一滚轮控件，分别2–60/1–60pt、默认12pt，两个模式会话内各记强度；选中对象切模式/强度即时更新并可撤销。一级工具名称改为“打码”，不引入额外工具。
+- 原像素化仍为降采样+最近邻放大和小tile缓存，只改强度来源。新增CoreImage CIGaussianBlur：先从冻结帧裁出打码区域，再clampedToExtent模糊并cropped回原区域，框外像素无法进入滤波；预览和合成共走同路径。仅缓存一个处理后的模糊区域，CIContext按需创建、关闭clearCaches并释放；保留不透明安全底色/失败盖灰逻辑，不加依赖/空闲工作。
+- swift build、OptionsChecks和RedactionChecks均通过且0warning：同段示例账号/密码默认12pt（Retina24px）分别马赛克/模糊后100%查看不可辨认；强度改变输出不同；像素化实测块24px；1200×800原生输出；缺mode默认马赛克；大半径120px处理全蓝区域，四边每像素仍纯蓝不透明，框外纯红完全未被拉入且保持不变；模式菜单真实action、独立强度、选中联动及6步undo、输出和释放。未遇编译/测试错误。
+- 证据与两种原生PNG在ignored build/verification/screenshot-options；最终三项clean构建和CPU/真实透明文字截图于提交7收尾。

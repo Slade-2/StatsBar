@@ -28,7 +28,7 @@ import AppKit
 enum AnnotationTool: Int, CaseIterable {
     case arrow, rectangle, text, mosaic
 
-    var title: String { ["箭头", "矩形", "文字", "马赛克"][rawValue] }
+    var title: String { ["箭头", "矩形", "文字", "打码"][rawValue] }
     var symbol: String { ["arrow.up.right", "rectangle", "textformat", "square.grid.3x3.fill"][rawValue] }
 }
 
@@ -54,9 +54,16 @@ struct AnnotationColor: Equatable {
                                            ("绿", .green), ("黑", .black), ("白", .white)]
 }
 
+enum AnnotationRedactionMode: Int, CaseIterable {
+    case mosaic, blur
+    var title: String { self == .mosaic ? "马赛克" : "模糊" }
+    var pointRange: ClosedRange<CGFloat> { self == .mosaic ? 2...60 : 1...60 }
+}
+
 struct AnnotationStyle {
     var color = AnnotationColor.red
     var points: CGFloat
+    var redactionMode = AnnotationRedactionMode.mosaic
 }
 
 extension AnnotationTool {
@@ -80,9 +87,10 @@ struct AnnotationObject: Equatable, Identifiable {
     var start: CGPoint
     var end: CGPoint
     var text: String
+    var redactionMode: AnnotationRedactionMode
 
     init(tool: AnnotationTool, color: AnnotationColor = .red, size: CGFloat? = nil,
-         start: CGPoint, end: CGPoint, text: String = "") {
+         start: CGPoint, end: CGPoint, text: String = "", redactionMode: AnnotationRedactionMode = .mosaic) {
         id = UUID()
         self.tool = tool
         self.color = color
@@ -90,6 +98,7 @@ struct AnnotationObject: Equatable, Identifiable {
         self.start = start
         self.end = end
         self.text = text
+        self.redactionMode = redactionMode
     }
 
     var rect: CGRect {

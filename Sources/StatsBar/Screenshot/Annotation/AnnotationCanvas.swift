@@ -26,8 +26,10 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private var imageSize: CGSize
     private(set) var tool: AnnotationTool?
     private var styles = Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, AnnotationStyle(points: $0.defaultPoints)) })
+    private var redactionPoints: [AnnotationRedactionMode: CGFloat] = [.mosaic: 12, .blur: 12]
     let pixelsPerPoint: CGFloat
     var style: AnnotationStyle { styles[tool ?? .arrow]! }
+    var pointRange: ClosedRange<CGFloat> { tool == .mosaic ? style.redactionMode.pointRange : (tool ?? .arrow).pointRange }
     private(set) var selectedID: UUID?
     var onStateChange: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -79,11 +81,22 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     func chooseSize(_ points: CGFloat) {
         guard let tool else { return }
-        let value = min(max(points.rounded(), tool.pointRange.lowerBound), tool.pointRange.upperBound)
+        let value = min(max(points.rounded(), pointRange.lowerBound), pointRange.upperBound)
         styles[tool]!.points = value
+        if tool == .mosaic { redactionPoints[style.redactionMode] = value }
         let size = value * pixelsPerPoint
         if textObject != nil { textObject?.size = size; fitTextEditor() }
         updateSelected { $0.size = size }
+    }
+
+    func chooseRedactionMode(_ mode: AnnotationRedactionMode) {
+        finishStyleChange()
+        guard tool == .mosaic else { return }
+        redactionPoints[style.redactionMode] = style.points
+        styles[.mosaic]!.redactionMode = mode
+        styles[.mosaic]!.points = redactionPoints[mode]!
+        let size = style.points * pixelsPerPoint
+        updateSelected { $0.redactionMode = mode; $0.size = size }
     }
 
     func beginStyleChange() { document.beginContinuousChange() }
@@ -92,7 +105,9 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private func syncSelectedStyle() {
         guard let selected = document.objects.first(where: { $0.id == selectedID }) else { return }
         tool = selected.tool
-        styles[selected.tool] = AnnotationStyle(color: selected.color, points: selected.size / pixelsPerPoint)
+        styles[selected.tool] = AnnotationStyle(color: selected.color, points: selected.size / pixelsPerPoint,
+                                               redactionMode: selected.redactionMode)
+        if selected.tool == .mosaic { redactionPoints[selected.redactionMode] = selected.size / pixelsPerPoint }
     }
 
     private func updateSelected(_ mutation: (inout AnnotationObject) -> Void) {
@@ -107,7 +122,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     private func newObject(_ tool: AnnotationTool, at point: CGPoint) -> AnnotationObject {
         let style = styles[tool]!
-        return AnnotationObject(tool: tool, color: style.color, size: style.points * pixelsPerPoint, start: point, end: point)
+        return AnnotationObject(tool: tool, color: style.color, size: style.points * pixelsPerPoint, start: point, end: point, redactionMode: style.redactionMode)
     }
 
     override func layout() {

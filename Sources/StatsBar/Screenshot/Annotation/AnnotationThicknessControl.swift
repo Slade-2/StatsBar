@@ -10,6 +10,7 @@ final class AnnotationThicknessControl: NSControl {
     private(set) var value: CGFloat = 3
     private var range: ClosedRange<CGFloat> = 1...20
     private var tool = AnnotationTool.arrow
+    private var redactionMode = AnnotationRedactionMode.mosaic
     private var accumulated: CGFloat = 0
     private var scrolling = false
     private var endWork: DispatchWorkItem?
@@ -26,8 +27,9 @@ final class AnnotationThicknessControl: NSControl {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(tool: AnnotationTool, value: CGFloat, range: ClosedRange<CGFloat>) {
-        if self.tool != tool { finishInteraction() }
+    func configure(tool: AnnotationTool, value: CGFloat, range: ClosedRange<CGFloat>, redactionMode: AnnotationRedactionMode = .mosaic) {
+        if self.tool != tool || self.redactionMode != redactionMode { finishInteraction() }
+        self.redactionMode = redactionMode
         self.tool = tool; self.range = range; self.value = value
         setAccessibilityValue("\(Int(value)) pt")
         needsDisplay = true
@@ -40,6 +42,18 @@ final class AnnotationThicknessControl: NSControl {
         ink.setFill(); ink.setStroke()
         if tool == .text {
             ("Aa" as NSString).draw(at: CGPoint(x: 9, y: 5), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: ink])
+        } else if tool == .mosaic {
+            if redactionMode == .mosaic {
+                let block = min(10, max(2, value / 2))
+                NSBezierPath(rect: CGRect(x: 11, y: 9, width: block, height: block)).fill()
+                NSBezierPath(rect: CGRect(x: 12 + block, y: 10 + block, width: block, height: block)).fill()
+            } else {
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow(); shadow.shadowColor = ink; shadow.shadowBlurRadius = min(10, value)
+                shadow.shadowOffset = .zero; shadow.set()
+                NSBezierPath(ovalIn: CGRect(x: 19, y: 11, width: 8, height: 8)).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
         } else {
             let line = NSBezierPath()
             line.move(to: CGPoint(x: 10, y: bounds.midY)); line.line(to: CGPoint(x: 37, y: bounds.midY))
