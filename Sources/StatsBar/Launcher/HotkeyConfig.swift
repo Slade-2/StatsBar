@@ -15,6 +15,16 @@ struct HotkeyConfig: Codable, Equatable {
         displayString: "⌘`"
     )
 
+    static let screenshotDefault = HotkeyConfig(
+        keyCode: UInt32(kVK_ANSI_A),
+        carbonModifiers: UInt32(optionKey) | UInt32(cmdKey),
+        displayString: "⌥⌘A"
+    )
+
+    func matches(_ other: HotkeyConfig) -> Bool {
+        keyCode == other.keyCode && carbonModifiers == other.carbonModifiers
+    }
+
     // MARK: - Recording
 
     static func from(event: NSEvent) -> HotkeyConfig {

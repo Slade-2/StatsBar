@@ -324,3 +324,34 @@
 - 验证阶段错误：首次基线构建工作目录尚不存在，先创建后重跑通过；测试副本试图写入只读 accessibilityReduceMotion Environment 编译失败，改为仅在副本注入布尔值后通过。离屏 cacheDisplay 动画抓帧结果不可靠，未作动画观感通过依据。
 - 原生 UI 工具重置后曾读取正式 App 弹窗，但 bundle ID 因历史验证副本重复而歧义，完整路径读取后后续操作又 timeoutReached；未完成真实网络/硬盘鼠标拖动、弹窗与预览顺序一致性、状态栏截图与 10 秒观察、真实系统 Reduce Motion 开关验收，需用户测试。产品源码不含探针、无新增轮询或计时器。
 - 两个主题各一提交，停在 codex/statusbar-font-drag-anim，不推送、不合并；保留原先未提交的 agent.md 分支清理记录。
+
+
+## 2026-10-21 截图与钉图：提交 1（引擎）
+
+- 从最新 origin/main ccab71fd 新建 codex/screenshot-pin；原有 agent.md 未提交记录单独 stash 保留，交付时恢复。
+- 从 Shotnix 1658678 裁剪单屏拖选 overlay，删除多模式、微调、放大镜及其 Settings/History/Annotation 等引用；补入原仓库 MIT 版权与许可正文，根目录添加 THIRD_PARTY_NOTICES.md。上游这几个 Swift 文件无逐文件版权头，采用上游 LICENSE 原文。
+- ScreenshotEngine 仅触发时运行：CGPreflight/CGRequest 权限路径；缺权限一次请求和中文引导、设置直达与重启提示。鼠标屏幕选区，松手完成，Esc/右键取消并拆除视图和窗口。
+- 按该屏全局 frame / backingScaleFactor 换算 display-local top-left 像素矩形；SCK sourceRect 按 SDK 要求用 point，width/height 用原生像素。orderOut 后等 compositor 100ms，同时用 SCContentFilter 排除 overlay ID。无常驻轮询。
+- swift build 与独立真实源码坐标 harness 通过：1×/2×、200×100pt → 400×200px、负坐标/上方副屏、越界裁剪和空选区。最初误用 NSBezierPath.fill(using:) 编译失败，改成 NSRect.fill(using:) 修复。新 SDK 对既有 NetworkIPInfoCard 的 Combine 隐式导入发出 warning，补显式 import Combine 以满足零警告要求。权限/真实多屏与内容对位留待最终桌面验收。
+
+
+## 2026-10-21 截图与钉图：提交 2（悬浮条与钉图）
+
+- 裁剪 Shotnix PinnedWindow 与 QuickAccessOverlay，仅保留四动作条与无边框 nonactivating 浮窗，附上游 MIT 原文；删除自有 Settings/History/Hotkeys/Annotation 依赖。无弹簧或入场动画。
+- 悬浮条在选区右下附近按 visibleFrame 钳制；单次 6 秒 Timer（仅窗口存在时），Esc/关闭清理；复制/保存后台 PNG 编码，完成态 0.9 秒后消失；失败显示反馈，钉图满 10 张提示且不执行。保存到 ~/Pictures，独占写入防同秒覆盖，冲突追加 _1/_2。
+- 钉图 .floating + canJoinAllSpaces/fullScreenAuxiliary，可拖动，采用上游 resizable + aspectRatio 拖边角等比缩放；右键原生菜单仅复制/保存/关闭。每张仅持有同一 ScreenshotImage/CGImage，视图直接绘制原图，不生成缩放位图；关闭清空 image、contentView 和管理器引用，无历史或自动落盘。
+- swift build 通过无 warning。独立 harness 编译真实源码，验证上限/拒绝第 11 张、关闭弱引用释放与槽位复用、30 次选区 Esc/右键取消（完成仅一次、窗口及视图拆除）、松手全局 200×100pt 选区、PNG 400×200px 往返、Pictures 同秒两文件及内容、剪贴板 PNG、悬浮条边缘位置/6 秒超时/Esc 清理，全部通过；测试保存文件已删除。
+- 最初调用 beginSheetModal 命中 async 重载，改用显式 completionHandler 修复；临时 harness 的 throwing precondition 改为先读 Data 后断言。真机拖动/拖角缩放/跨桌面、在其他 app 粘贴和 RSS 仍待交互验收；程序窗口测试不等于物理鼠标测试。
+
+
+## 2026-10-21 截图与钉图：提交 3（设置、热键及迁移）
+
+- 功能组 radial → screenshot → tokens；截图页包含总开关、热键录制器、CGPreflight权限状态（进入页/激活时刷新，不请求权限）、未授权直达系统设置、重启说明与 ~/Pictures。AppSettings 新增 ScreenshotSettings，decodeIfPresent 默认 enabled=true / ⌥⌘A，schema 6→7；现有设置原样保留。
+- AppDelegate 独立 ScreenshotController / HotKey，沿用 Carbon 注册与deinit注销；改键先释放旧实例，关闭开关注销并取消当前选区/悬浮条。两页录制期间暂时暂停全局键，Esc/离页恢复；SettingsStore 拒绝与另一功能相同 keyCode+modifiers 的后保存操作并返回中文错误，不改变旧键。旧v6径向菜单已占⌥⌘A时保留旧绑定，截图热键不注册并在页面提示，防止双触发。
+- 最终 clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check 通过，产品0 warning/0 error；Package.swift/Package.resolved与ccab71fd完全一致。MIT声明进入App Resources，内容与根目录一致；截图回调返回像素对齐后的全局选区坐标。这两项收进第一提交，最终仍严格三个提交。
+- 独立UserDefaults迁移harness：v6缺字段启动、v7落盘/重读、所有旧字段JSON逐项相同、缺子字段默认、双方冲突拒绝不改设置、按键显示字符串不影响组合身份、⌘/⌃校验、改键与关开持久化，全通过。没有改用户配置作测试。
+- 实际AppDelegate复制到独立harness，仅将UI/采样控制器换test double并隔离设置，使用依赖原始HotKey与Carbon注册：句柄非空，改键旧对象释放且注销，关开注册数量正确，录制暂停/恢复，冲突只保留一项，回调门控，均通过；这不是其他app前台真实物理按键验收。直接编译依赖源码的harness有依赖retroactive及测试weak变量警告，未改第三方源码；产品SwiftPM无警告。
+- 第二提交的窗口harness补验全部四个真实按钮performClick、钉图上限提示、复制/保存完成态及消失，全部通过；测试PNG已清理。弱引用断言证明图像释放，不冒充RSS验收。
+- main ccab71fd独立archive打包，两版本同open -n .app启动，仅单实例，无设置或弹窗，预热10秒，2×15秒累计CPU：main 4.330/4.264%（均值4.297%），分支3.997/4.065%（均值4.031%）；未见回退，不能证明长期严格一致。初次脚本用/tmp路径匹配不到真实/private/tmp进程，改realpath后重新测量。
+- 原生UI工具通过正式App完整路径读取报timeoutReached；NSHostingView离屏cacheDisplay内容不完整，不作视觉通过依据。权限撤销/重授权及重启、设置状态、浏览器前台全局键、真实副屏/Retina内容对位无黑边与overlay不入镜、外部粘贴/文件打开、真实拖动/拖角/跨桌面/右键和RSS回落仍需用户测试。相关日志和测试代码在ignored build/verification/screenshot-pin，详细边界见VERIFICATION.md。
+- 最终停在codex/screenshot-pin，按引擎/悬浮条钉图/设置热键迁移三提交，不推送、不合并；原工作区agent.md记录恢复为未提交。新App重启供用户测试。

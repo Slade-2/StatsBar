@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var radialPanelController: RadialLauncherPanelController?
     private var radialHotKey: HotKey?
     private var appliedHotkey: HotkeyConfig?
+    private let screenshotController = ScreenshotController()
+    private var screenshotHotKey: HotKey?
+    private var appliedScreenshotHotkey: HotkeyConfig?
+    private var recordingCancellable: AnyCancellable?
     private var settingsCancellable: AnyCancellable?
     private var tokenSettingsCancellable: AnyCancellable?
 
@@ -46,11 +50,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         radialPanelController = RadialLauncherPanelController(settingsStore: settingsStore)
         settingsCancellable = settingsStore.$settings
-            .map(\.radialLauncher)
             .removeDuplicates()
-            .sink { [weak self] radialLauncher in
+            .sink { [weak self] settings in
                 MainActor.assumeIsolated {
-                    self?.applyRadialLauncher(radialLauncher)
+                    self?.applyScreenshot(settings)
+                    self?.applyRadialLauncher(settings.radialLauncher)
+                }
+            }
+        recordingCancellable = settingsStore.$isRecordingHotkey
+            .removeDuplicates()
+            .sink { [weak self] recording in
+                MainActor.assumeIsolated {
+                    self?.radialHotKey?.isPaused = recording
+                    self?.screenshotHotKey?.isPaused = recording
                 }
             }
         tokenUsageStore.applyEnabled(settingsStore.settings.tokenUsageEnabled)
@@ -66,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        screenshotHotKey = nil
+        screenshotController.closeAll()
         monitor.setProcessSamplingEnabled(false)
         monitor.setNetworkProcessSamplingEnabled(false)
         tokenUsageStore.stop()
@@ -86,12 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Swaps in a new HotKey instance; the old one unregisters itself on deinit.
     private func applyHotkey(_ config: HotkeyConfig) {
+        radialHotKey = nil
         let hotKey = HotKey(
             carbonKeyCode: config.keyCode,
             carbonModifiers: config.carbonModifiers
         )
         hotKey.keyDownHandler = { [weak self] in
             MainActor.assumeIsolated {
+                guard self?.settingsStore.isRecordingHotkey == false else { return }
                 self?.radialPanelController?.show()
             }
         }
@@ -101,6 +117,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         radialHotKey = hotKey
+        hotKey.isPaused = settingsStore.isRecordingHotkey
         appliedHotkey = config
+    }
+
+    private func applyScreenshot(_ settings: AppSettings) {
+        // Old v6 configs may already use ⌥⌘A for the launcher. Preserve that
+        // binding and suppress the new one until the user chooses a distinct key.
+        let conflicts = settings.radialLauncher.enabled
+            && settings.screenshot.hotkey.matches(settings.radialLauncher.hotkey)
+        guard settings.screenshot.enabled,
+              settings.screenshot.hotkey.rejectionMessage == nil,
+              !conflicts else {
+            screenshotHotKey = nil
+            appliedScreenshotHotkey = nil
+            screenshotController.cancelCapture()
+            return
+        }
+        let config = settings.screenshot.hotkey
+        guard appliedScreenshotHotkey != config else { return }
+        screenshotHotKey = nil
+        let hotKey = HotKey(carbonKeyCode: config.keyCode, carbonModifiers: config.carbonModifiers)
+        hotKey.keyDownHandler = { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.settingsStore.isRecordingHotkey == false else { return }
+                self?.radialPanelController?.hide()
+                self?.screenshotController.trigger()
+            }
+        }
+        hotKey.isPaused = settingsStore.isRecordingHotkey
+        screenshotHotKey = hotKey
+        appliedScreenshotHotkey = config
     }
 }

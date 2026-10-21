@@ -230,6 +230,24 @@ struct NetworkDetailSettings: Codable, Equatable {
     }
 }
 
+struct ScreenshotSettings: Codable, Equatable {
+    var enabled = true
+    var hotkey = HotkeyConfig.screenshotDefault
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case hotkey
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        hotkey = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .screenshotDefault
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var enabledMetrics = Set(MonitorMetric.allCases)
     var iconSpacing = 0.0
@@ -239,6 +257,7 @@ struct AppSettings: Codable, Equatable {
     var disk = DiskDetailSettings()
     var network = NetworkDetailSettings()
     var radialLauncher = RadialLauncherSettings()
+    var screenshot = ScreenshotSettings()
     var tokenUsageEnabled = true
     var showTokensStatusItem = true
 
@@ -253,6 +272,7 @@ struct AppSettings: Codable, Equatable {
         case disk
         case network
         case radialLauncher
+        case screenshot
         case tokenUsageEnabled
         case showTokensStatusItem
     }
@@ -291,6 +311,10 @@ struct AppSettings: Codable, Equatable {
             RadialLauncherSettings.self,
             forKey: .radialLauncher
         ) ?? RadialLauncherSettings()
+        screenshot = try container.decodeIfPresent(
+            ScreenshotSettings.self,
+            forKey: .screenshot
+        ) ?? ScreenshotSettings()
         tokenUsageEnabled = try container.decodeIfPresent(
             Bool.self,
             forKey: .tokenUsageEnabled
@@ -325,9 +349,11 @@ struct AppSettings: Codable, Equatable {
 @MainActor
 final class SettingsStore: ObservableObject {
     @Published private(set) var settings: AppSettings
+    // Transient recorder state: pause Carbon shortcuts so recording them produces key events.
+    @Published var isRecordingHotkey = false
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 6
+    private static let schemaVersion = 7
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
@@ -374,6 +400,33 @@ final class SettingsStore: ObservableObject {
                 settings.enabledMetrics.remove(metric)
             }
         }
+    }
+
+    var screenshotHotkeyIssue: String? {
+        if let message = settings.screenshot.hotkey.rejectionMessage { return message }
+        if settings.radialLauncher.enabled,
+           settings.screenshot.hotkey.matches(settings.radialLauncher.hotkey) {
+            return "与径向菜单快捷键冲突，截图快捷键未生效，请重新录制。"
+        }
+        return nil
+    }
+
+    func setScreenshotHotkey(_ config: HotkeyConfig) -> String? {
+        if let message = config.rejectionMessage { return message }
+        guard !config.matches(settings.radialLauncher.hotkey) else {
+            return "与径向菜单快捷键冲突，未保存，请换一个组合。"
+        }
+        update { $0.screenshot.hotkey = config }
+        return nil
+    }
+
+    func setRadialHotkey(_ config: HotkeyConfig) -> String? {
+        if let message = config.rejectionMessage { return message }
+        guard !config.matches(settings.screenshot.hotkey) else {
+            return "与截图快捷键冲突，未保存，请换一个组合。"
+        }
+        update { $0.radialLauncher.hotkey = config }
+        return nil
     }
 
     func updateCards<Card: DetailCard>(
