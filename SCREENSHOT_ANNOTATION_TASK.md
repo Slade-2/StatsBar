@@ -30,8 +30,19 @@
 ## 一体化交互修复轮（基线 39a862d）
 
 - [x] 提交 3：先冻结鼠标屏幕，再原地框选；八手柄/边框与内部移动、方向键、重选；一行停靠工具栏；复制/保存/钉图直接完成，替换 QuickAccessOverlay。
-- [ ] 提交 4：复用原 AnnotationCanvas/Renderer/Document，选区相对像素坐标、随框移动与合成裁剪、标准 field editor；删除独立窗口。
-- [ ] clean debug/release、App打包签名、依赖/钉图/设置不变审计。
-- [ ] 冻结帧重裁内容/像素、调整与工具栏翻转、双击/取消/释放、标注回归、同启动方式CPU对比；记录真实交互边界。
+- [x] 提交 4：复用原 AnnotationCanvas/Renderer/Document，选区相对像素坐标、随框移动与合成裁剪、标准 field editor；删除独立窗口。
+- [x] clean debug/release、App打包签名、依赖/钉图/设置不变审计。
+- [x] 冻结帧重裁内容/像素、调整与工具栏翻转、双击/取消/释放、标注回归、同启动方式CPU对比；记录真实交互边界。
 
 继续 codex/screenshot-annotate，仅追加上述两个提交，不推送、不合并。原有agent.md未提交差异保留，记录采用单独暂存追加内容的方式。
+
+
+修复轮验证：
+
+- clean debug/release、scripts/build-app.sh release、codesign严格校验、git diff --check通过，产品及3套最终源码harness均0 warning/0 error。Package.swift/Package.resolved、PinnedWindow和ScreenshotSettingsView相对39a862d无差异。
+- 200×100pt→400×200px；移动输出首像素随冻结帧裁切位置改变；八手柄、负坐标屏幕转换、1/10pt微调、工具栏下/上/内与屏幕钳制通过。标注相对坐标不变，选区变小原生导出裁掉越界部分。
+- 四工具、三档真马赛克、10步快照及窗口CmdZ/ShiftCmdZ、选中移动/Delete、工具切换/六色三档、标准共享field editor与中文marked text提交、文字双击重编/背景双击完成、外部重选清空对象及历史通过。
+- ✓复制/保存/钉图的PNG与原生预期合成逐字节一致；取消不改原图/剪贴板/已有钉图；异步编码中取消不写剪贴板；第11张钉图被拦且保留会话。会话结束即清源，即使保留旧view/canvas和输出，源对象也释放，独立输出不保留整屏数据。
+- 3600×2200图60帧变化马赛克预览：中位3.57ms、p95 3.64ms（离屏同渲染路径）。同open -n .app、预热10秒、2×15秒累计CPU，main b4362dc均值4.37%，本分支4.10%；短时样本未见回退，不代表长期严格一致。main归档73个源码/构建文件逐blob与main一致。
+- 原生合成UI验证App的截图确认单行工具栏、色块/三档和完整八手柄可见。鼠标自动化超时，未完成真实操作验收；不把注入NSEvent或field editor marked text模拟当作物理鼠标/真实输入法通过。
+- 证据位于ignored build/verification/screenshot-inplace/VERIFICATION.md；待用户真机：真实热键→冻结、实际中文输入法与拖拽/双击、真实副屏对位、接近全屏Retina流畅性以及外部粘贴/查看保存图。继续本分支，不推送、不合并。

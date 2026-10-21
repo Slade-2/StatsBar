@@ -19,6 +19,13 @@ final class AnnotationDocument {
         onChange?()
     }
 
+    func reset() {
+        objects.removeAll()
+        undoStack.removeAll()
+        redoStack.removeAll()
+        onChange?()
+    }
+
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(objects)

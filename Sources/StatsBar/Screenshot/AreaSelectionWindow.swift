@@ -71,6 +71,21 @@ final class AreaSelectionWindow: NSPanel {
         super.sendEvent(event)
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags == .command, event.keyCode == 36 || event.keyCode == 76 {
+            if selectionView?.isBusy == false { selectionView?.canvas.commitText() }
+            return true
+        }
+        if event.charactersIgnoringModifiers?.lowercased() == "z", flags == .command || flags == [.command, .shift] {
+            guard selectionView?.isBusy == false else { return true }
+            if flags.contains(.shift) { selectionView?.canvas.redoAnnotation() }
+            else { selectionView?.canvas.undoAnnotation() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func cancelOperation(_ sender: Any?) { cancel() }
     func cancel() { close() }
 
@@ -100,12 +115,13 @@ final class SelectionOverlayView: NSView {
     var onAction: ((ScreenshotAction) -> Void)?
     var onCancel: (() -> Void)?
     private var frozen: ScreenshotImage?
-    private let renderer: AnnotationRenderer
+    let canvas: AnnotationCanvas
     private let scale: CGFloat
     private(set) var selection: CGRect?
     let toolbar = ScreenshotToolbar()
+    private let chrome = SelectionChromeView()
     private var message: String?
-    private var isBusy = false
+    private(set) var isBusy = false
     private enum Drag {
         case draw(CGPoint)
         case move(CGPoint, CGRect)
@@ -115,9 +131,24 @@ final class SelectionOverlayView: NSView {
 
     init(frozen: ScreenshotImage) {
         self.frozen = frozen
-        renderer = AnnotationRenderer(image: frozen)
+        canvas = AnnotationCanvas(image: frozen, document: AnnotationDocument())
         scale = CGFloat(frozen.cgImage.width) / frozen.pointSize.width
         super.init(frame: CGRect(origin: .zero, size: frozen.pointSize))
+        canvas.clipsToBounds = true
+        canvas.isHidden = true
+        addSubview(canvas)
+        canvas.onCancel = { [weak self] in self?.onCancel?() }
+        canvas.onDoubleClick = { [weak self] in self?.onAction?(.copy) }
+        canvas.onStateChange = { [weak self] in
+            guard let self else { return }
+            self.toolbar.refresh()
+            self.window?.invalidateCursorRects(for: self)
+        }
+        chrome.owner = self
+        chrome.frame = bounds
+        chrome.autoresizingMask = [.width, .height]
+        addSubview(chrome)
+        toolbar.bind(to: canvas)
         toolbar.isHidden = true
         toolbar.onAction = { [weak self] action in self?.onAction?(action) }
         toolbar.onCancel = { [weak self] in self?.onCancel?() }
@@ -129,10 +160,23 @@ final class SelectionOverlayView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if !toolbar.isHidden, toolbar.frame.contains(local) { return super.hitTest(point) }
+        guard !isBusy, let selection else { return self }
+        if handle(at: local, selection: selection) != nil || isBorder(local, selection: selection) { return self }
+        guard selection.contains(local) else { return self }
+        let canvasPoint = canvas.convert(local, from: self)
+        if canvas.tool != nil || canvas.object(at: canvasPoint) != nil
+            || canvas.textEditor?.frame.contains(canvasPoint) == true { return super.hitTest(point) }
+        return self
+    }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
         guard let selection else { return }
-        addCursorRect(selection, cursor: .openHand)
+        addCursorRect(selection, cursor: canvas.tool == nil ? .openHand : .crosshair)
         for handle in SelectionHandle.allCases {
             let point = handle.point(in: selection)
             let cursor: NSCursor = (handle == .left || handle == .right) ? .resizeLeftRight : .resizeUpDown
@@ -148,6 +192,9 @@ final class SelectionOverlayView: NSView {
         dim.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.28).setFill()
         dim.fill()
+    }
+
+    func drawSelection() {
         guard let selection else { return }
         NSColor.controlAccentColor.setStroke()
         let border = NSBezierPath(rect: selection)
@@ -173,6 +220,7 @@ final class SelectionOverlayView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard !isBusy else { return }
+        canvas.commitText()
         window?.makeFirstResponder(self)
         message = nil
         let point = clamped(convert(event.locationInWindow, from: nil))
@@ -182,6 +230,7 @@ final class SelectionOverlayView: NSView {
         } else if let selection, selection.contains(point) || isBorder(point, selection: selection) {
             drag = .move(point, selection)
         } else {
+            canvas.resetAnnotations()
             drag = .draw(point)
             setSelection(nil)
         }
@@ -208,6 +257,8 @@ final class SelectionOverlayView: NSView {
     override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func keyDown(with event: NSEvent) {
         if HotkeyConfig.isCancelKey(event.keyCode) { onCancel?(); return }
+        guard !isBusy else { return }
+        if event.keyCode == 51 || event.keyCode == 117 { canvas.deleteSelected(); return }
         if !nudge(with: event) { super.keyDown(with: event) }
     }
 
@@ -230,13 +281,16 @@ final class SelectionOverlayView: NSView {
     private func setSelection(_ rect: CGRect?) {
         selection = rect
         toolbar.isHidden = rect == nil
+        canvas.isHidden = rect == nil
         if let rect {
-            renderer.setSourceRect(CGRect(x: rect.minX * scale, y: rect.minY * scale,
+            canvas.frame = rect
+            canvas.setSourceRect(CGRect(x: rect.minX * scale, y: rect.minY * scale,
                 width: rect.width * scale, height: rect.height * scale))
             toolbar.frame = SelectionGeometry.toolbarFrame(selection: rect, size: toolbar.preferredSize, bounds: bounds)
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
+        chrome.needsDisplay = true
     }
 
     private func handle(at point: CGPoint, selection: CGRect) -> SelectionHandle? {
@@ -257,18 +311,30 @@ final class SelectionOverlayView: NSView {
 
     func makeImage() -> ScreenshotImage? {
         guard selection != nil, frozen != nil else { return nil }
-        return renderer.export([])
+        canvas.commitText()
+        return canvas.renderer.export(canvas.document.objects)
     }
 
     func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy) }
-    func showMessage(_ message: String) { self.message = message; needsDisplay = true }
+    func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true }
 
     func releaseResources() {
         frozen = nil
-        renderer.releaseSource()
+        canvas.releaseResources()
         onAction = nil
         onCancel = nil
         toolbar.onAction = nil
         toolbar.onCancel = nil
     }
+}
+
+
+/// Selection adornments stay above the clipped annotation canvas without
+/// intercepting events. The toolbar is a separate sibling above both.
+@MainActor
+private final class SelectionChromeView: NSView {
+    weak var owner: SelectionOverlayView?
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { owner?.drawSelection() }
 }

@@ -4,16 +4,8 @@ struct AnnotationViewport {
     let imageSize: CGSize
     let bounds: CGRect
 
-    var scale: CGFloat {
-        max(0.001, min(max(1, bounds.width - 32) / imageSize.width,
-                       max(1, bounds.height - 32) / imageSize.height))
-    }
-
-    var imageRect: CGRect {
-        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
-                      width: size.width, height: size.height)
-    }
+    var scale: CGFloat { max(0.001, bounds.width / imageSize.width) }
+    var imageRect: CGRect { bounds }
 
     func pixelPoint(_ point: CGPoint) -> CGPoint {
         CGPoint(x: min(max(((point.x - imageRect.minX) / scale).rounded(), 0), imageSize.width),
@@ -31,13 +23,14 @@ struct AnnotationViewport {
 final class AnnotationCanvas: NSView, NSTextViewDelegate {
     let document: AnnotationDocument
     let renderer: AnnotationRenderer
-    private let imageSize: CGSize
-    private(set) var tool = AnnotationTool.arrow
+    private var imageSize: CGSize
+    private(set) var tool: AnnotationTool?
     private(set) var color = AnnotationColor.red
     private(set) var weight = AnnotationWeight.medium
     private(set) var selectedID: UUID?
     var onStateChange: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
 
     private var dragStart: CGPoint?
     private var movingObject: AnnotationObject?
@@ -64,7 +57,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     override var acceptsFirstResponder: Bool { true }
     var viewport: AnnotationViewport { AnnotationViewport(imageSize: imageSize, bounds: bounds) }
 
-    func chooseTool(_ tool: AnnotationTool) {
+    func chooseTool(_ tool: AnnotationTool?) {
         commitText()
         self.tool = tool
         selectedID = nil
@@ -137,6 +130,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
             beginText(hit)
             return
         }
+        if event.clickCount == 2 { onDoubleClick?(); return }
         if let hit {
             selectedID = hit.id
             movingObject = hit
@@ -148,7 +142,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
                 beginText(AnnotationObject(tool: .text, color: color, weight: weight, start: point, end: point))
             }
             return
-        } else {
+        } else if let tool {
             selectedID = nil
             dragStart = point
             draft = AnnotationObject(tool: tool, color: color, weight: weight, start: point, end: point)
@@ -222,7 +216,8 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private func beginText(_ object: AnnotationObject) {
         selectedID = object.id
         textObject = object
-        let input = AnnotationTextInput(frame: .zero)
+        guard let input = window?.fieldEditor(true, for: self) as? NSTextView else { return }
+        input.isFieldEditor = true
         input.isRichText = false
         input.importsGraphics = false
         input.allowsUndo = false
@@ -237,8 +232,6 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         input.isAutomaticDashSubstitutionEnabled = false
         input.string = object.text
         input.delegate = self
-        input.onCommit = { [weak self] in self?.commitText() }
-        input.onCancel = { [weak self] in self?.onCancel?() }
         input.setAccessibilityLabel("标注文字，Command Return 确认")
         textEditor = input
         addSubview(input)
@@ -255,8 +248,9 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         guard let textEditor, var object = textObject else { return }
         object.text = textEditor.string
         let origin = viewport.viewPoint(object.start)
-        textEditor.font = .systemFont(ofSize: object.weight.fontSize * viewport.scale, weight: .semibold)
-        textEditor.textColor = object.color.nsColor
+        let font = NSFont.systemFont(ofSize: object.weight.fontSize * viewport.scale, weight: .semibold)
+        if textEditor.font != font { textEditor.font = font }
+        if textEditor.textColor != object.color.nsColor { textEditor.textColor = object.color.nsColor }
         textEditor.insertionPointColor = object.color.nsColor
         let size = object.textSize
         textEditor.frame = CGRect(x: origin.x - 3, y: origin.y - 3,
@@ -266,9 +260,11 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
 
     func commitText() {
         guard var object = textObject, let editor = textEditor else { return }
+        if editor.hasMarkedText() { editor.unmarkText() }
         object.text = editor.string
         textObject = nil
         textEditor = nil
+        editor.delegate = nil
         editor.removeFromSuperview()
         window?.makeFirstResponder(self)
         var objects = document.objects
@@ -281,19 +277,58 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         needsDisplay = true
         onStateChange?()
     }
-}
 
-@MainActor
-private final class AnnotationTextInput: NSTextView {
-    var onCommit: (() -> Void)?
-    var onCancel: (() -> Void)?
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        if commandSelector == #selector(cancelOperation(_:)) { onCancel?(); return true }
+        if commandSelector == #selector(insertTab(_:)) || commandSelector == #selector(insertBacktab(_:)) {
+            commitText(); return true
+        }
+        if commandSelector == #selector(insertNewline(_:)) {
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
+        }
+        return false
+    }
 
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-    override func doCommand(by selector: Selector) {
-        if selector == #selector(cancelOperation(_:)) { onCancel?() }
-        else if selector == #selector(insertTab(_:))
-                    || (selector == #selector(insertNewline(_:)) && NSApp.currentEvent?.modifierFlags.contains(.command) == true) {
-            onCommit?()
-        } else { super.doCommand(by: selector) }
+    func object(at point: CGPoint) -> AnnotationObject? {
+        let pixel = viewport.pixelPoint(point)
+        return document.objects.last { $0.contains(pixel, tolerance: 6 / viewport.scale) }
+    }
+
+    func setSourceRect(_ rect: CGRect) {
+        renderer.setSourceRect(rect)
+        imageSize = renderer.sourceRect.size
+        fitTextEditor()
+        needsDisplay = true
+    }
+
+    func resetAnnotations() {
+        discardText()
+        dragStart = nil
+        movingObject = nil
+        draft = nil
+        selectedID = nil
+        document.reset()
+        needsDisplay = true
+    }
+
+    private func discardText() {
+        let editor = textEditor
+        textObject = nil
+        textEditor = nil
+        editor?.delegate = nil
+        editor?.unmarkText()
+        editor?.string = ""
+        editor?.removeFromSuperview()
+    }
+
+    func releaseResources() {
+        resetAnnotations()
+        renderer.releaseSource()
+        document.onChange = nil
+        onStateChange = nil
+        onCancel = nil
+        onDoubleClick = nil
     }
 }

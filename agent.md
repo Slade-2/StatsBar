@@ -388,3 +388,15 @@
 - 仅给原Renderer补sourceRect和releaseSource：对象绘图路径保留，完成在原选区像素尺寸上下文里直接输出独立图像，不把CGImage.cropping共享的整屏底层数据带进钉图。关闭显式清空view/Renderer冻结引用和临时Esc监听，即便AppKit仍持有window或测试持有旧view也不持有冻结帧。输出编码期间锁选区，取消继续可用，失败保留会话提示。
 - swift build、独立真实源码harness通过（零warning）：移动前后输出像素对应冻结帧不同位置；200×100pt→400×200px；八方向手柄和缩放输出尺寸、1/10pt微调、负坐标屏幕转换、外部重选、工具栏下/上/内翻转与钳制、双击完成、三条取消路径、持有输出/旧view时冻结对象仍立即释放。标注融合和标准field editor在提交4进行。
 - 工具编辑第一次试图在同一个apply_patch里Delete/Add同一路径被拒绝，未改文件；改用整段替换后成功。产品编译未遇错误。验证代码和日志在ignored build/verification/screenshot-inplace。
+
+
+## 2026-10-21 截图 v2 修复：提交 4（原地标注融合）
+
+- 复用现有AnnotationCanvas/Object/Document/Renderer：原选区成为canvas视图边界，去掉独立窗口fit留白，坐标仍为选区左上角原生像素；移动/缩放仅改frame/sourceRect，不重建或缩放标注对象，完成由既有Renderer在当前原生裁切尺寸合成并裁掉越界内容。保持模型、箭头/矩形/文字/像素化算法及快照撤销逻辑，不复制全图作预览。
+- 一行工具栏补齐四工具、直接可见六色和三档、撤销/重做、钉图/保存/取消/完成；工具可再点关闭回到内部拖框。独立chrome层显示完整边框/八手柄，canvas裁剪而toolbar为根视图兄弟，近全屏贴内仍可点。事件优先工具栏→手柄/边框→标注/文字→无工具内部移动，外部重选清对象和历史；按键1/10pt、CmdZ/ShiftCmdZ和Delete保留。
+- 文字用NSWindow标准共享fieldEditor、NSTextViewDelegate命令和原地布局，原有文字对象提交/重编逻辑沿用；不在每次组合输入更新时反复改字体。双击文字重编，其余内部双击完成并复制。删AnnotationWindowController及自定义文字输入子类，QuickAccessOverlay已在提交3移除，无独立窗口或二段入口。第三方声明改为一体化canvas；钉图本体/上限、设置、依赖不变。
+- 三套最终真实源码harness零warning/error全部PASS：冻结移动后新位置像素；400×200px原生输出与缩放；八手柄、负坐标屏幕、方向键、工具栏翻转钳制；相对箭头移动及缩小裁剪；四工具/真马赛克三档、10步撤销重做和10次窗口快捷键；toolbar真实action、标准fieldEditor身份/marked text中文模拟/双击重编、对象移动Delete、外部重选清历史；编码busy禁止编辑且可取消；三个取消路径不改原图/剪贴板/旧pin，待编码取消不写剪贴板；✓/保存/钉图PNG逐字节匹配合成，第11张拦截且保留会话，关闭清源并保持旧pin。保存测试文件已删除。
+- clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格校验、git diff --check全部通过，产品0 warning；没有新增依赖或空闲计时器。3600×2200原图60帧变化马赛克预览中位3.57ms/p95 3.64ms，为离屏同渲染路径，原生导出边缘100%检查锐利，示例文字打码不可辨认。
+- 同open -n .app启动预热10秒、2×15秒累计CPU：main b4362dc 4.266/4.465%（均值4.365%），本分支3.933/4.265%（均值4.099%），短时未见回退。main归档73个源码/构建文件逐blob匹配main。首个main测量在尚未完成时误启动branch导致进程退出，样本作废，改为等branch结束后单独完整重测main；未改产品绕过。
+- 原生合成UI验证App的AX及真实截图成功，确认完整八手柄、选区暗化、六色三档及单行工具条外观；随后的鼠标自动化30秒timeout，harness已关闭。真实热键冻结、鼠标/中文输入法、副屏对位和大Retina实际流畅性仍待用户真机确认，不把NSEvent/marked text模拟当成物理通过。临时harness弱变量warning修掉后最终编译0warning；产品没有编译错误。证据在ignored build/verification/screenshot-inplace/VERIFICATION.md。
+- 两个追加提交留在codex/screenshot-annotate，不推送、不合并，最终App供用户测试。原有agent.md未提交差异保持原样，单独暂存本次追加记录，不纳入原差异。
