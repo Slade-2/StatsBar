@@ -6,6 +6,7 @@ final class ScreenshotController {
     private let pins = PinnedScreenshotStore()
     private var session: AreaSelectionWindow?
     private var saveDirectory = "~/Pictures"
+    private var pinHotkey = "⌥⌘P"
     private var hud: ScreenshotHUD?
     private var outputTask: Task<Void, Never>?
 
@@ -13,7 +14,7 @@ final class ScreenshotController {
         engine.onCapture = { [weak self] image, rect, screen in
             guard let self else { return }
             let asset = ScreenshotImage(cgImage: image, pointSize: rect.size)
-            let window = AreaSelectionWindow(frozen: asset, screenFrame: rect)
+            let window = AreaSelectionWindow(frozen: asset, screenFrame: rect, pinHotkey: self.pinHotkey)
             window.onAction = { [weak self] action in self?.perform(action, on: screen) }
             window.onClose = { [weak self] in
                 self?.session = nil
@@ -24,7 +25,9 @@ final class ScreenshotController {
         }
     }
 
-    func configure(saveDirectory: String) {
+    func configure(saveDirectory: String, pinHotkey: String = "⌥⌘P") {
+        self.pinHotkey = pinHotkey
+        session?.selectionView?.shortcutCard.pinHotkey = pinHotkey
         self.saveDirectory = saveDirectory
         pins.saveDirectory = saveDirectory
     }

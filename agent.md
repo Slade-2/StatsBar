@@ -461,3 +461,17 @@
 - 已有AX授权时按目标窗口pid查询元素并沿父链去重构建包含层级；窗口已移动则回退冻结窗口边界，未授权直接窗口级无授权弹窗。串行后台最多一个查询和一个最新pending，100ms触发节流、单消息80ms/总查询350ms预算，generation丢旧结果；确认/关闭取消pending并使在途结果失效，不持有冻结图像。Tab/ShiftTab与悬停滚轮按同一累积步进切层级；截图设置页辅助功能状态/系统设置深链随激活刷新。
 - swift build与Core/Candidate/Async源码harness通过0warning：负/上下屏坐标、层级去重包含、Tab反向/极值、精细滚轮累积、单击/拖动阈值；真实CGWindowList普通NSWindow命中；81次快速hover仅两次查询、旧结果/关闭后回调丢弃（AX查询夹具替换，调度为生产代码）。当前系统AX已授权，真实外部应用三个点父链分别1/11/5层，未读取文字内容。
 - 真实AX检查发现Electron大量同边界父节点会超过最初24层上限、使小元素回退整窗；扩大到64层并保持350ms总预算后得到11/5级候选。测试窗口需等WindowServer提交后再取列表，首次立即取列表导致前台旧窗口命中，夹具等待300ms后通过；未改产品窗口次序规避。
+
+
+## 2026-10-21 截图修复轮3：提交11（放大镜、色值与提示卡收尾）
+
+- 新增根overlay兄弟NSView放大镜/两列提示卡，不截获鼠标、不进入renderer导出。ScreenshotGeometry统一全局→原生像素位置，冻结帧仅裁15×15 sRGB小tile（网格/中心描边），显示坐标与HEX/RGB；位置偏移/翻转/屏内钳制，框选/绘制/移框/缩放拖动隐藏、抬手恢复。只缓存小tile及像素坐标，不复制整屏；close清tile/任务，保留已关root的weak ScreenshotImage也归零。
+- Shift独按释放时切换格式，遇其他按键/修饰键组合/拖动取消切换，避免Shift+方向键/Tab误触；C逐字复制当前显示格式的色值、800ms“已复制”。live标准field editor期间两个快捷键不截获，C照常输入、组合态逻辑未改。
+- 提示卡列本应用实际支持的Tab/ShiftTab、滚轮、色值Shift/C、1/10pt方向键、无工具双击、CmdZ/ShiftCmdZ、当前pin绑定、Esc/右键；光标/选区与固定卡区域重叠时120ms淡出、离开恢复。pin设置经Controller透传当前会话/后续会话。冻结先于UI，SCK同时显式排除本进程statusBar及以上overlay/HUD/color-panel窗口；原有floating钉图及普通窗仍可入镜，无新增常驻timer。
+- 像素探针发现贴顶小tile用top-left偏移绘入bottom-left bitmap会采到第7行，改requested.maxY-clipped.maxY后四角/边缘/内部均精确，纯黑#000000/纯白#FFFFFF。补4pt确认距离用原始事件坐标、选区仍沿用整pt取整，微小无选区点击后恢复hover。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check通过；全部产品/harness构建日志0warning/0error；Package.swift/Package.resolved相对632e14c无改动。Core/Settings/Registration/IO/Candidate/Async/Accessory/Options/Arrow/Redaction十套PASS，另Performance离屏大图60帧：马赛克中位3.56ms/p95 3.68ms，模糊中位6.68ms/p95 7.13ms。三点箭头、十步undo、透明marked text、二级菜单、原生分辨率/打码/区域调整/保存钉图10张及释放回归均通过。
+- 原生UI验证App用生产控件+合成冻结图：C显示已复制、鼠标进卡片区域隐藏、T按钮与工具菜单清楚；关闭箭头工具后真实双击选区空白处触发复制/close，740×440px PNG与系统剪贴板逐字节相同。另真实Controller程序事件双击合成带标注PNG并关闭session通过。双击实现位置为SelectionOverlayView.mouseDown（AreaSelectionWindow.swift）及AnnotationCanvas.mouseDown；基线实际已有clickCount，但缺工具/拖动优先级，本轮明确修正，未附和“从未有代码”的错误定位。
+- 当前外部应用真实AX边界链1/11/5级；本应用普通窗保留窗口级避免AX命中自身overlay，超时/不支持/窗口移动也安全降级。CUA纯Shift返回keyPressIncludedNoNonModifierKeys，实体滚轮/拖动此前接口不支持，所以只记NSEvent注入通过；真实中文IME、副屏/Retina实体输入、权限撤销/重启和SCK端到端仍待用户，不把合成图截图当完整屏幕采集实测。
+- 临时harness pngData抛错/可选类型与private属性误用编译错误修正；weak资源探针warning通过显式释放测试弱引用后归零。曾在Options编译期间改同一源文件触发modified during build，等源码稳定后单独重编全通过，无产品绕过。
+- 顺序同open -n .app、预热10秒、2×15秒累计CPU：main4.133/4.132%（均值4.133%），分支3.665/3.800%（均值3.733%）；74个基线源码/构建文件逐blob匹配b4362dc，先schema7主线再分支实际回写8，不并行跑编译/UI；短测未见回退。完整证据ignored build/verification/screenshot-round3/VERIFICATION.md，临时保存测试文件/目录已清。
+- 按8/9/10/11四个追加提交停在codex/screenshot-annotate，未推送/合并/main改动；最终测试App保持运行。原agent.md未提交5行差异原样保留，仅本任务追加记录独立入提交。

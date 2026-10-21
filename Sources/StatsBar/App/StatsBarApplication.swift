@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyScreenshot(_ settings: AppSettings) {
-        screenshotController.configure(saveDirectory: settings.screenshot.saveDirectory)
+        screenshotController.configure(saveDirectory: settings.screenshot.saveDirectory, pinHotkey: settings.screenshot.pinHotkey.displayString)
         applyPinHotkey(settings)
         // Old v6 configs may already use ⌥⌘A for the launcher. Preserve that
         // binding and suppress the new one until the user chooses a distinct key.

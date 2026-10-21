@@ -32,9 +32,12 @@ final class AreaSelectionWindow: NSPanel {
     var onClose: (() -> Void)?
     private(set) var selectionView: SelectionOverlayView?
     private var escapeMonitor: Any?
+    private var shiftPending = false
+    private var shiftHeld = false
 
-    init(frozen: ScreenshotImage, screenFrame: CGRect) {
+    init(frozen: ScreenshotImage, screenFrame: CGRect, pinHotkey: String = "⌥⌘P") {
         let view = SelectionOverlayView(frozen: frozen, screenFrame: screenFrame)
+        view.shortcutCard.pinHotkey = pinHotkey
         selectionView = view
         super.init(contentRect: screenFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = true
@@ -68,6 +71,28 @@ final class AreaSelectionWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        let editing = selectionView?.canvas.textEditor != nil && firstResponder is NSTextView
+        if event.type == .flagsChanged, event.keyCode == 56 || event.keyCode == 60 {
+            let held = event.modifierFlags.contains(.shift)
+            if held && !shiftHeld {
+                shiftPending = !editing && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+            } else if !held && shiftHeld {
+                if shiftPending && !editing { selectionView?.toggleColorFormat() }
+                shiftPending = false
+            }
+            shiftHeld = held
+        } else if (event.type == .flagsChanged && !event.modifierFlags.intersection([.command, .control, .option]).isEmpty)
+                    || event.type == .keyDown || event.type == .leftMouseDown || event.type == .leftMouseDragged || event.type == .rightMouseDown || event.type == .scrollWheel {
+            shiftPending = false
+        }
+        if event.type == .keyDown, !editing, event.keyCode == 8,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           selectionView?.copyColor() == true { return }
+        defer {
+            if [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type), let view = selectionView {
+                view.refreshAccessories(at: view.convert(event.locationInWindow, from: nil))
+            }
+        }
         if event.type == .mouseMoved, let view = selectionView {
             view.pointerMoved(to: view.convert(event.locationInWindow, from: nil))
         }
@@ -124,10 +149,13 @@ final class SelectionOverlayView: NSView {
     private var frozen: ScreenshotImage?
     let canvas: AnnotationCanvas
     private let scale: CGFloat
+    private let screenFrame: CGRect
     private(set) var selection: CGRect?
     let toolbar = ScreenshotToolbar()
     let options = AnnotationOptionsBar()
     private let chrome = SelectionChromeView()
+    let magnifier = ScreenshotMagnifier()
+    let shortcutCard = ScreenshotShortcutCard()
     private var message: String?
     private(set) var isBusy = false
     private enum Drag {
@@ -137,6 +165,7 @@ final class SelectionOverlayView: NSView {
     }
     private var drag: Drag?
     private var drawDistance: CGFloat = 0
+    private var drawStart = CGPoint.zero
     private let detector: CaptureCandidateDetector
     private var candidates: [CGRect] = []
     private var candidateIndex = 0
@@ -145,7 +174,9 @@ final class SelectionOverlayView: NSView {
     var candidate: CGRect? { candidates.indices.contains(candidateIndex) ? candidates[candidateIndex] : nil }
 
     init(frozen: ScreenshotImage, screenFrame: CGRect? = nil) {
-        detector = CaptureCandidateDetector(screenFrame: screenFrame ?? CGRect(origin: .zero, size: frozen.pointSize))
+        let frame = screenFrame ?? CGRect(origin: .zero, size: frozen.pointSize)
+        self.screenFrame = frame
+        detector = CaptureCandidateDetector(screenFrame: frame)
         self.frozen = frozen
         canvas = AnnotationCanvas(image: frozen, document: AnnotationDocument())
         scale = CGFloat(frozen.cgImage.width) / frozen.pointSize.width
@@ -166,6 +197,7 @@ final class SelectionOverlayView: NSView {
             self.toolbar.refresh()
             self.options.refresh()
             self.layoutTools()
+            self.refreshAccessories()
             self.window?.invalidateCursorRects(for: self)
         }
         chrome.owner = self
@@ -180,6 +212,9 @@ final class SelectionOverlayView: NSView {
         toolbar.onAction = { [weak self] action in self?.onAction?(action) }
         toolbar.onCancel = { [weak self] in self?.onCancel?() }
         addSubview(toolbar)
+        addSubview(shortcutCard)
+        addSubview(magnifier)
+        layoutAccessories()
         setAccessibilityLabel("截图选区：拖动框选，边框移动，八个手柄缩放，方向键微调")
     }
 
@@ -263,6 +298,7 @@ final class SelectionOverlayView: NSView {
             let proposed = selection == nil && candidate?.contains(point) == true ? candidate : nil
             drag = .draw(point, proposed)
             drawDistance = 0
+            drawStart = convert(event.locationInWindow, from: nil)
             detector.invalidate()
             setSelection(nil)
         }
@@ -273,7 +309,8 @@ final class SelectionOverlayView: NSView {
         let point = clamped(convert(event.locationInWindow, from: nil))
         switch drag {
         case .draw(let start, _):
-            drawDistance = max(drawDistance, hypot(point.x - start.x, point.y - start.y))
+            let raw = convert(event.locationInWindow, from: nil)
+            drawDistance = max(drawDistance, hypot(raw.x - drawStart.x, raw.y - drawStart.y))
             guard drawDistance >= 4 else { return }
             let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
                 width: abs(start.x - point.x), height: abs(start.y - point.y))
@@ -290,13 +327,15 @@ final class SelectionOverlayView: NSView {
         mouseDragged(with: event)
         if case .draw(_, let proposed) = drag, drawDistance < 4 { setSelection(proposed) }
         drag = nil
-        if selection == nil { pointerMoved(to: convert(event.locationInWindow, from: nil)) }
+        if selection == nil { pointer = nil; pointerMoved(to: convert(event.locationInWindow, from: nil)) }
+        refreshAccessories(at: convert(event.locationInWindow, from: nil))
     }
 
     func pointerMoved(to point: CGPoint) {
         guard bounds.contains(point), !isBusy else { return }
-        guard pointer != point else { return }
-        pointer = point
+        let moved = pointer != point
+        refreshAccessories(at: point)
+        guard moved else { return }
         candidateWheel.reset()
         if selection == nil, drag == nil { detector.hover(at: point) }
     }
@@ -377,6 +416,7 @@ final class SelectionOverlayView: NSView {
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         chrome.needsDisplay = true
+        refreshAccessories()
     }
 
     private func layoutTools() {
@@ -405,17 +445,58 @@ final class SelectionOverlayView: NSView {
         CGPoint(x: min(max(point.x.rounded(), 0), bounds.width), y: min(max(point.y.rounded(), 0), bounds.height))
     }
 
+    override func layout() {
+        super.layout()
+        layoutAccessories()
+    }
+
+    private func layoutAccessories() {
+        shortcutCard.frame = CGRect(x: 12, y: max(8, bounds.height - shortcutCard.preferredSize.height - 12),
+            width: min(shortcutCard.preferredSize.width, max(0, bounds.width - 24)), height: shortcutCard.preferredSize.height)
+    }
+
+    func refreshAccessories(at point: CGPoint? = nil) {
+        if let point { pointer = point }
+        shortcutCard.avoid(pointer: pointer, selection: selection)
+        guard let point = pointer, bounds.contains(point), drag == nil, !canvas.isDragging, !isBusy,
+              let frozen else { magnifier.isHidden = true; return }
+        let global = CGPoint(x: screenFrame.minX + point.x, y: screenFrame.maxY - point.y)
+        guard let pixel = ScreenshotGeometry.pixelPoint(at: global, screenFrame: screenFrame, scale: scale) else {
+            magnifier.isHidden = true; return
+        }
+        magnifier.update(image: frozen.cgImage, pixel: pixel, coordinates: global)
+        let size = magnifier.preferredSize
+        var x = point.x + 20; var y = point.y + 20
+        if x + size.width > bounds.maxX - 8 { x = point.x - size.width - 20 }
+        if y + size.height > bounds.maxY - 8 { y = point.y - size.height - 20 }
+        magnifier.frame = CGRect(x: min(max(8, x), max(8, bounds.width - size.width - 8)),
+            y: min(max(8, y), max(8, bounds.height - size.height - 8)), width: size.width, height: size.height)
+        magnifier.isHidden = false
+    }
+
+    func toggleColorFormat() {
+        guard drag == nil, !canvas.isDragging, !isBusy, canvas.textEditor == nil else { return }
+        magnifier.toggleFormat()
+    }
+
+    func copyColor() -> Bool {
+        guard drag == nil, !canvas.isDragging, !isBusy, canvas.textEditor == nil, !magnifier.isHidden else { return false }
+        return magnifier.copyColor()
+    }
+
     func makeImage() -> ScreenshotImage? {
         guard selection != nil, frozen != nil else { return nil }
         canvas.commitText()
         return canvas.renderer.export(canvas.document.objects)
     }
 
-    func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy); options.setBusy(busy) }
+    func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy); options.setBusy(busy); refreshAccessories() }
     func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true }
 
     func releaseResources() {
         detector.cancel()
+        magnifier.releaseResources()
+        shortcutCard.layer?.removeAllAnimations()
         candidates = []
         frozen = nil
         options.releaseResources()
