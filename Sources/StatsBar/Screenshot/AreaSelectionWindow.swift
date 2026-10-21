@@ -34,12 +34,13 @@ final class AreaSelectionWindow: NSPanel {
     private var escapeMonitor: Any?
 
     init(frozen: ScreenshotImage, screenFrame: CGRect) {
-        let view = SelectionOverlayView(frozen: frozen)
+        let view = SelectionOverlayView(frozen: frozen, screenFrame: screenFrame)
         selectionView = view
         super.init(contentRect: screenFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = true
         backgroundColor = .black
         level = .screenSaver
+        acceptsMouseMovedEvents = true
         hasShadow = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
@@ -56,6 +57,7 @@ final class AreaSelectionWindow: NSPanel {
 
     func show() {
         orderFrontRegardless()
+        if let view = selectionView { view.pointerMoved(to: view.convert(convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) }
         if !isKeyWindow { makeKey(); makeFirstResponder(selectionView) }
         guard escapeMonitor == nil else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -66,6 +68,10 @@ final class AreaSelectionWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .mouseMoved, let view = selectionView {
+            view.pointerMoved(to: view.convert(event.locationInWindow, from: nil))
+        }
+        if event.type == .keyDown, !(firstResponder is NSTextView), selectionView?.switchCandidate(with: event) == true { return }
         if event.type == .scrollWheel, selectionView?.handleScroll(event) == true { return }
         if event.type == .rightMouseDown { cancel(); return }
         if event.type == .keyDown, !(firstResponder is NSTextView), selectionView?.nudge(with: event) == true { return }
@@ -125,17 +131,30 @@ final class SelectionOverlayView: NSView {
     private var message: String?
     private(set) var isBusy = false
     private enum Drag {
-        case draw(CGPoint)
+        case draw(CGPoint, CGRect?)
         case move(CGPoint, CGRect)
         case resize(SelectionHandle, CGRect)
     }
     private var drag: Drag?
+    private var drawDistance: CGFloat = 0
+    private let detector: CaptureCandidateDetector
+    private var candidates: [CGRect] = []
+    private var candidateIndex = 0
+    private var candidateWheel = ScreenshotScrollSteps()
+    private var pointer: CGPoint?
+    var candidate: CGRect? { candidates.indices.contains(candidateIndex) ? candidates[candidateIndex] : nil }
 
-    init(frozen: ScreenshotImage) {
+    init(frozen: ScreenshotImage, screenFrame: CGRect? = nil) {
+        detector = CaptureCandidateDetector(screenFrame: screenFrame ?? CGRect(origin: .zero, size: frozen.pointSize))
         self.frozen = frozen
         canvas = AnnotationCanvas(image: frozen, document: AnnotationDocument())
         scale = CGFloat(frozen.cgImage.width) / frozen.pointSize.width
         super.init(frame: CGRect(origin: .zero, size: frozen.pointSize))
+        detector.onCandidates = { [weak self] rects in
+            guard let self, self.selection == nil, self.drag == nil else { return }
+            self.candidates = rects; self.candidateIndex = 0
+            self.needsDisplay = true; self.chrome.needsDisplay = true
+        }
         canvas.clipsToBounds = true
         canvas.isHidden = true
         addSubview(canvas)
@@ -198,19 +217,19 @@ final class SelectionOverlayView: NSView {
         guard let frozen, let context = NSGraphicsContext.current?.cgContext else { return }
         AnnotationRenderer.drawUpright(frozen.cgImage, in: bounds, context: context)
         let dim = NSBezierPath(rect: bounds)
-        if let selection { dim.appendRect(selection) }
+        if let region = selection ?? candidate { dim.appendRect(region) }
         dim.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.28).setFill()
         dim.fill()
     }
 
     func drawSelection() {
-        guard let selection else { return }
+        guard let selection = selection ?? candidate else { return }
         NSColor.controlAccentColor.setStroke()
         let border = NSBezierPath(rect: selection)
         border.lineWidth = 1
         border.stroke()
-        for handle in SelectionHandle.allCases {
+        for handle in self.selection == nil ? [] : SelectionHandle.allCases {
             let point = handle.point(in: selection)
             let rect = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
             NSColor.white.setFill(); rect.fill()
@@ -241,7 +260,10 @@ final class SelectionOverlayView: NSView {
             drag = .move(point, selection)
         } else {
             canvas.resetAnnotations()
-            drag = .draw(point)
+            let proposed = selection == nil && candidate?.contains(point) == true ? candidate : nil
+            drag = .draw(point, proposed)
+            drawDistance = 0
+            detector.invalidate()
             setSelection(nil)
         }
     }
@@ -250,7 +272,9 @@ final class SelectionOverlayView: NSView {
         guard !isBusy else { return }
         let point = clamped(convert(event.locationInWindow, from: nil))
         switch drag {
-        case .draw(let start):
+        case .draw(let start, _):
+            drawDistance = max(drawDistance, hypot(point.x - start.x, point.y - start.y))
+            guard drawDistance >= 4 else { return }
             let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
                 width: abs(start.x - point.x), height: abs(start.y - point.y))
             setSelection(rect.width >= 1 && rect.height >= 1 ? rect : nil)
@@ -262,19 +286,51 @@ final class SelectionOverlayView: NSView {
         }
     }
 
-    override func mouseUp(with event: NSEvent) { mouseDragged(with: event); drag = nil }
+    override func mouseUp(with event: NSEvent) {
+        mouseDragged(with: event)
+        if case .draw(_, let proposed) = drag, drawDistance < 4 { setSelection(proposed) }
+        drag = nil
+        if selection == nil { pointerMoved(to: convert(event.locationInWindow, from: nil)) }
+    }
+
+    func pointerMoved(to point: CGPoint) {
+        guard bounds.contains(point), !isBusy else { return }
+        guard pointer != point else { return }
+        pointer = point
+        candidateWheel.reset()
+        if selection == nil, drag == nil { detector.hover(at: point) }
+    }
+
+    @discardableResult
+    func switchCandidate(with event: NSEvent) -> Bool {
+        guard !isBusy, selection == nil, drag == nil, event.keyCode == 48,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        changeCandidate(by: event.modifierFlags.contains(.shift) ? -1 : 1)
+        return true
+    }
+
+    private func changeCandidate(by step: Int) {
+        candidateIndex = max(0, min(candidates.count - 1, candidateIndex + step))
+        needsDisplay = true; chrome.needsDisplay = true
+    }
     override func rightMouseDown(with event: NSEvent) { onCancel?() }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func keyDown(with event: NSEvent) {
         if HotkeyConfig.isCancelKey(event.keyCode) { onCancel?(); return }
         guard !isBusy else { return }
+        if switchCandidate(with: event) { return }
         if event.keyCode == 51 || event.keyCode == 117 { canvas.deleteSelected(); return }
         if !nudge(with: event) { super.keyDown(with: event) }
     }
 
     @discardableResult
     func handleScroll(_ event: NSEvent) -> Bool {
-        guard !isBusy, drag == nil, !canvas.isDragging, let selection else { return false }
+        guard !isBusy, drag == nil, !canvas.isDragging else { return false }
+        if selection == nil, canvas.tool == nil, canvas.selectedID == nil {
+            changeCandidate(by: candidateWheel.step(event))
+            return true
+        }
+        guard let selection else { return false }
         let point = convert(event.locationInWindow, from: nil)
         guard selection.contains(point),
               (toolbar.isHidden || !toolbar.frame.contains(point)),
@@ -305,6 +361,9 @@ final class SelectionOverlayView: NSView {
     }
 
     private func setSelection(_ rect: CGRect?) {
+        if rect != nil {
+            detector.invalidate(); candidates = []; candidateIndex = 0; candidateWheel.reset()
+        }
         selection = rect
         toolbar.isHidden = rect == nil
         canvas.isHidden = rect == nil
@@ -356,6 +415,8 @@ final class SelectionOverlayView: NSView {
     func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true }
 
     func releaseResources() {
+        detector.cancel()
+        candidates = []
         frozen = nil
         options.releaseResources()
         canvas.releaseResources()

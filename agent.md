@@ -453,3 +453,11 @@
 - swift build（0warning）、Settings/IO/Registration源码harness通过：隔离UserDefaults v7→8保留全部原设置并回写/重载；三方冲突拒绝不改配置；实际AppDelegate+已编译HotKey实例换键旧对象释放、开关、录制暂停与handler门控、加载冲突单路注册；纯文本HUD/PNG主屏scale钉图/带标注会话钉图/10张与释放；新目录/同秒序号/删除后回退和HUD实际Pictures路径。
 - 双击独立端到端验证已通过：无工具选区内部clickCount2驱动真实Controller→合成含矩形PNG→剪贴板逐字节相同且session关闭；位置在AreaSelectionWindow.mouseDown/AnnotationCanvas.mouseDown，优先级详见提交8及最终报告。
 - 临时IO夹具首次用带/不带目录标志URL直接比较导致断言失败，改比较标准path后通过，产品目录正确；临时Hotkey harness直接临时对象调用产生weak生命周期warning，改持有delegate后最终0warning。生产未遇编译错误。所有保存测试文件已删，失败夹具仅留OS临时目录待收尾清理，不含用户数据。
+
+
+## 2026-10-21 截图修复轮3：提交10（窗口/元素候选）
+
+- 会话创建前保存CG普通层窗口的前后顺序/边界，排除桌面/系统小窗与非0层；Quartz全局→当前显示器左上pt转换支持负坐标/上下副屏。候选高亮取冻结时窗口边界，<4pt单击确认，达到阈值手选覆盖候选，已确认选区原移动/缩放/重选逻辑不改。
+- 已有AX授权时按目标窗口pid查询元素并沿父链去重构建包含层级；窗口已移动则回退冻结窗口边界，未授权直接窗口级无授权弹窗。串行后台最多一个查询和一个最新pending，100ms触发节流、单消息80ms/总查询350ms预算，generation丢旧结果；确认/关闭取消pending并使在途结果失效，不持有冻结图像。Tab/ShiftTab与悬停滚轮按同一累积步进切层级；截图设置页辅助功能状态/系统设置深链随激活刷新。
+- swift build与Core/Candidate/Async源码harness通过0warning：负/上下屏坐标、层级去重包含、Tab反向/极值、精细滚轮累积、单击/拖动阈值；真实CGWindowList普通NSWindow命中；81次快速hover仅两次查询、旧结果/关闭后回调丢弃（AX查询夹具替换，调度为生产代码）。当前系统AX已授权，真实外部应用三个点父链分别1/11/5层，未读取文字内容。
+- 真实AX检查发现Electron大量同边界父节点会超过最初24层上限、使小元素回退整窗；扩大到64层并保持350ms总预算后得到11/5级候选。测试窗口需等WindowServer提交后再取列表，首次立即取列表导致前台旧窗口命中，夹具等待300ms后通过；未改产品窗口次序规避。

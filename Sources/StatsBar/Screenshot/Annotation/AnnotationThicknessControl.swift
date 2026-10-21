@@ -1,5 +1,18 @@
 import AppKit
 
+/// Shared wheel stepping for size controls and hover candidate hierarchy.
+struct ScreenshotScrollSteps {
+    private var accumulated: CGFloat = 0
+    mutating func step(_ event: NSEvent) -> Int {
+        let unit: CGFloat = event.hasPreciseScrollingDeltas ? 10 : 1
+        accumulated += event.scrollingDeltaY
+        let steps = max(-1, min(1, Int(accumulated / unit)))
+        if steps != 0 { accumulated = accumulated.truncatingRemainder(dividingBy: unit) }
+        return steps
+    }
+    mutating func reset() { accumulated = 0 }
+}
+
 /// One point per wheel detent. Precise deltas accumulate to a threshold, with
 /// at most one step per event; the one-shot quiet-period job groups undo.
 @MainActor
@@ -12,7 +25,7 @@ final class AnnotationThicknessControl: NSControl {
     private var tool = AnnotationTool.arrow
     private var selectionID: UUID?
     private var redactionMode = AnnotationRedactionMode.mosaic
-    private var accumulated: CGFloat = 0
+    private var wheel = ScreenshotScrollSteps()
     private var scrolling = false
     private var endWork: DispatchWorkItem?
 
@@ -70,11 +83,8 @@ final class AnnotationThicknessControl: NSControl {
 
     override func scrollWheel(with event: NSEvent) {
         guard isEnabled else { return }
-        let unit: CGFloat = event.hasPreciseScrollingDeltas ? 10 : 1
-        accumulated += event.scrollingDeltaY
-        let steps = max(-1, min(1, Int(accumulated / unit)))
+        let steps = wheel.step(event)
         if steps != 0 {
-            accumulated = accumulated.truncatingRemainder(dividingBy: unit)
             let next = min(max(value + CGFloat(steps), range.lowerBound), range.upperBound)
             if next != value {
                 if !scrolling { scrolling = true; onBegin?() }
@@ -92,7 +102,7 @@ final class AnnotationThicknessControl: NSControl {
 
     func finishInteraction() {
         endWork?.cancel(); endWork = nil
-        accumulated = 0
+        wheel.reset()
         if scrolling { scrolling = false; onEnd?() }
     }
 

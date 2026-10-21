@@ -4,6 +4,7 @@ import SwiftUI
 struct ScreenshotSettingsView: View {
     @ObservedObject var store: SettingsStore
     @State private var permissionGranted = ScreenCapturePermission.isGranted
+    @State private var elementPermissionGranted = ElementCapturePermission.isGranted
     private enum Recorder { case capture, pin }
     @State private var recording: Recorder?
     @State private var errorTarget: Recorder?
@@ -54,6 +55,17 @@ struct ScreenshotSettingsView: View {
                 }
                 .padding(6)
             }
+            GroupBox("元素捕捉") {
+                HStack {
+                    Text(elementPermissionGranted ? "辅助功能已授权" : "辅助功能未授权")
+                    Spacer()
+                    if !elementPermissionGranted {
+                        Button("在系统设置中开启") { ElementCapturePermission.openSettings() }
+                    }
+                }.padding(6)
+                Text("未授权时仍可捕捉窗口；元素层级仅在授权后可用。")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
             GroupBox("保存位置") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -69,9 +81,13 @@ struct ScreenshotSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { permissionGranted = ScreenCapturePermission.isGranted }
+        .onAppear {
+            permissionGranted = ScreenCapturePermission.isGranted
+            elementPermissionGranted = ElementCapturePermission.isGranted
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             permissionGranted = ScreenCapturePermission.isGranted
+            elementPermissionGranted = ElementCapturePermission.isGranted
         }
         .onDisappear { stopRecording() }
     }
