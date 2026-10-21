@@ -66,6 +66,7 @@ final class AreaSelectionWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, selectionView?.handleScroll(event) == true { return }
         if event.type == .rightMouseDown { cancel(); return }
         if event.type == .keyDown, !(firstResponder is NSTextView), selectionView?.nudge(with: event) == true { return }
         super.sendEvent(event)
@@ -139,6 +140,7 @@ final class SelectionOverlayView: NSView {
         canvas.isHidden = true
         addSubview(canvas)
         canvas.onCancel = { [weak self] in self?.onCancel?() }
+        canvas.onScroll = { [weak self] in _ = self?.handleScroll($0) }
         canvas.onDoubleClick = { [weak self] in self?.onAction?(.copy) }
         canvas.onStateChange = { [weak self] in
             guard let self else { return }
@@ -227,12 +229,12 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard !isBusy else { return }
+        guard !isBusy, drag == nil else { return }
         canvas.commitText()
         window?.makeFirstResponder(self)
         message = nil
         let point = clamped(convert(event.locationInWindow, from: nil))
-        if let selection, selection.contains(point), event.clickCount == 2 { onAction?(.copy); return }
+        if let selection, selection.contains(point), canvas.tool == nil, !canvas.isDragging, event.clickCount == 2 { onAction?(.copy); return }
         if let selection, let handle = handle(at: point, selection: selection) {
             drag = .resize(handle, selection)
         } else if let selection, selection.contains(point) || isBorder(point, selection: selection) {
@@ -268,6 +270,22 @@ final class SelectionOverlayView: NSView {
         guard !isBusy else { return }
         if event.keyCode == 51 || event.keyCode == 117 { canvas.deleteSelected(); return }
         if !nudge(with: event) { super.keyDown(with: event) }
+    }
+
+    @discardableResult
+    func handleScroll(_ event: NSEvent) -> Bool {
+        guard !isBusy, drag == nil, !canvas.isDragging, let selection else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        guard selection.contains(point),
+              (toolbar.isHidden || !toolbar.frame.contains(point)),
+              (options.isHidden || !options.frame.contains(point)),
+              canvas.tool != nil || canvas.selectedID != nil else { return false }
+        options.thickness.scrollWheel(with: event)
+        return true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if !handleScroll(event) { super.scrollWheel(with: event) }
     }
 
     @discardableResult

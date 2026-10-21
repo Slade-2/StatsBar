@@ -434,3 +434,12 @@
 - 产品无编译错误；取色器测试暴露上述层级重置根因已修。临时区域夹具两次失败分别为新打码与旧矩形角重叠、边框移动落在中手柄5pt内，按现有规则分别命中对象/进入缩放；改为非重叠区域和远离柄的边框后通过，未改产品命中规则绕过。UI harness迁入Task的局部函数actor warning补显式@MainActor后最终0warning。
 - 原生滚轮API两入口AXError.notImplemented，原生拖拽尝试也未观察到形状变化；只将对应NSEvent注入验证记程序通过。真实中文输入法/候选窗、实体滚轮/触控板及拖柄手感、真实副屏与大Retina/SCK端到端待用户测试；不把setMarkedText模拟当真实IME验收。详细证据在ignored build/verification/screenshot-options/VERIFICATION.md。
 - 最终5/6/7三提交留codex/screenshot-annotate，不推送、不合并；最新App已运行供测试。原agent.md未提交差异原样保留，仅单独暂存这次追加记录。
+
+
+## 2026-10-21 截图修复轮3：提交8（画布滚轮、文字角标与双击）
+
+- 继续632e14c上的codex/screenshot-annotate，按8–11追加四提交，不建分支/推送/合并；原agent.md差异单独保留不进提交，沿用任务文件跟踪。
+- Window scrollWheel按事件位置分流，选区画布（包括field editor上方）激活工具/选中标注时转发到同一个AnnotationThicknessControl；canvas直接事件也复用该回调，无第二份调值/累积/undo逻辑。文字四角手柄按对角锚点投影比例更新8–96pt字号并预览二级数值，mouseup仅落一次既有快照，原生像素渲染不改。
+- 文字按钮用模板T字形避免textformat符号本地化成“格式”，提示/无障碍为“文字”，其余工具不改。
+- 双击单独核查：632e14c实际在AreaSelectionWindow/AnnotationCanvas已有clickCount分支，与反馈“全仓没有”不符，已在commentary说明；缺陷是工具激活时也完成。本轮明确补齐两处无工具条件、文字优先重编、进行中拖动保护，继续调用原onAction(.copy)出口。最终还会通过Controller注入会话核验合成PNG/剪贴板/关闭，不把单回调当端到端验收。
+- swift build与CoreChecks实际源码harness通过（0warning）：非数值框画布滚轮对箭头/文字/打码同步pt与undo；文字四角16→24pt且一撤销还原；无工具双击完成、文字重编、箭头激活及拖动中不完成，模板T标签正确。临时NSEvent子类首轮漏覆写hasPreciseScrollingDeltas导致探针访问空底层事件崩溃，补齐测试事件属性后通过；产品无编译错误，未改产品绕过。

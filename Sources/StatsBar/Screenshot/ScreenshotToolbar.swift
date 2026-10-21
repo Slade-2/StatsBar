@@ -31,6 +31,17 @@ final class ScreenshotToolbar: NSVisualEffectView {
         ])
         for tool in AnnotationTool.allCases {
             let button = addButton(tool.symbol, help: tool.title + "（再点取消工具）", action: #selector(toolChanged(_:)))
+            if tool == .text {
+                let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
+                    ("T" as NSString).draw(at: CGPoint(x: 3, y: 0), withAttributes: [
+                        .font: NSFont.systemFont(ofSize: 17, weight: .medium), .foregroundColor: NSColor.black])
+                    return true
+                }
+                icon.isTemplate = true
+                button.image = icon
+                button.toolTip = "文字"
+                button.setAccessibilityLabel("文字")
+            }
             button.tag = tool.rawValue
             toolButtons.append(button)
         }
