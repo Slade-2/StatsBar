@@ -29,16 +29,35 @@ import AppKit
 /// pixel coordinates. The view's fit transform never enters the export path.
 @MainActor
 final class AnnotationRenderer {
-    private let image: ScreenshotImage
+    private var image: ScreenshotImage?
+    private(set) var sourceRect: CGRect
     private var mosaicCache: [UUID: (object: AnnotationObject, rect: CGRect, tile: CGImage)] = [:]
 
-    init(image: ScreenshotImage) { self.image = image }
+    init(image: ScreenshotImage) {
+        self.image = image
+        sourceRect = CGRect(x: 0, y: 0, width: image.cgImage.width, height: image.cgImage.height)
+    }
+
+    func setSourceRect(_ rect: CGRect) {
+        guard let image else { return }
+        let bounds = CGRect(x: 0, y: 0, width: image.cgImage.width, height: image.cgImage.height)
+        let next = rect.integral.intersection(bounds)
+        guard !next.isNull, !next.isEmpty, next != sourceRect else { return }
+        sourceRect = next
+        mosaicCache.removeAll()
+    }
+
+    func releaseSource() {
+        image = nil
+        mosaicCache.removeAll()
+    }
 
     func draw(_ objects: [AnnotationObject], in context: CGContext) {
-        let bounds = CGRect(x: 0, y: 0, width: image.cgImage.width, height: image.cgImage.height)
+        guard let image, let visible = image.cgImage.cropping(to: sourceRect) else { return }
+        let bounds = CGRect(origin: .zero, size: sourceRect.size)
         context.saveGState()
         context.clip(to: bounds)
-        Self.drawUpright(image.cgImage, in: bounds, context: context)
+        Self.drawUpright(visible, in: bounds, context: context)
         let ids = Set(objects.filter { $0.tool == .mosaic }.map(\.id))
         mosaicCache = mosaicCache.filter { ids.contains($0.key) }
         for object in objects {
@@ -64,19 +83,22 @@ final class AnnotationRenderer {
     }
 
     func export(_ objects: [AnnotationObject]) -> ScreenshotImage? {
-        guard !objects.isEmpty else { return image }
+        guard let image else { return nil }
         let source = image.cgImage
         let space = source.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
             ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: source.width, height: source.height,
+        let width = Int(sourceRect.width), height = Int(sourceRect.height)
+        guard let context = CGContext(data: nil, width: width, height: height,
             bitsPerComponent: 8, bytesPerRow: 0, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.translateBy(x: 0, y: CGFloat(source.height))
+        context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         context.interpolationQuality = .none
         draw(objects, in: context)
         guard let result = context.makeImage() else { return nil }
-        return ScreenshotImage(cgImage: result, pointSize: image.pointSize)
+        let size = CGSize(width: sourceRect.width * image.pointSize.width / CGFloat(source.width),
+                          height: sourceRect.height * image.pointSize.height / CGFloat(source.height))
+        return ScreenshotImage(cgImage: result, pointSize: size)
     }
 
     static func drawUpright(_ image: CGImage, in rect: CGRect, context: CGContext) {
@@ -137,7 +159,8 @@ final class AnnotationRenderer {
     }
 
     private func makeMosaic(rect: CGRect, block: CGFloat) -> CGImage? {
-        guard let cropped = image.cgImage.cropping(to: rect) else { return nil }
+        guard let image,
+              let cropped = image.cgImage.cropping(to: rect.offsetBy(dx: sourceRect.minX, dy: sourceRect.minY)) else { return nil }
         // A real low-resolution image, then nearest-neighbor enlargement. Keep
         // only this tiny tile, not a second full-resolution redaction bitmap.
         let width = max(1, Int(floor(rect.width / block)))

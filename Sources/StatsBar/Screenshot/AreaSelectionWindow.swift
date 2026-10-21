@@ -22,134 +22,253 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Adapted from OMARVII/Shotnix, AreaSelectionWindow.swift; v1 area-only subset.
+// Adapted from OMARVII/Shotnix; single-display frozen selection.
 import AppKit
 
-/// Reduced from Shotnix's AreaSelectionWindow: one display, drag and release.
+/// One frozen-display session; its source is released explicitly on close.
 @MainActor
 final class AreaSelectionWindow: NSPanel {
-    private var completion: ((CGRect?, CGWindowID) -> Void)?
+    var onAction: ((ScreenshotAction) -> Void)?
+    var onClose: (() -> Void)?
+    private(set) var selectionView: SelectionOverlayView?
+    private var escapeMonitor: Any?
 
-    init(screen: NSScreen, completion: @escaping (CGRect?, CGWindowID) -> Void) {
-        self.completion = completion
-        super.init(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        isOpaque = false
-        backgroundColor = .clear
+    init(frozen: ScreenshotImage, screenFrame: CGRect) {
+        let view = SelectionOverlayView(frozen: frozen)
+        selectionView = view
+        super.init(contentRect: screenFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = true
+        backgroundColor = .black
         level = .screenSaver
         hasShadow = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let view = SelectionOverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.onFinish = { [weak self] rect in
-            guard let self else { return }
-            self.finish(rect.map { self.convertToScreen($0) })
-        }
         contentView = view
+        view.frame = CGRect(origin: .zero, size: screenFrame.size)
+        view.onAction = { [weak self] action in self?.onAction?(action) }
+        view.onCancel = { [weak self] in self?.cancel() }
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     func show() {
-        makeKeyAndOrderFront(nil)
-        makeFirstResponder(contentView)
-        NSCursor.crosshair.set()
+        orderFrontRegardless()
+        if !isKeyWindow { makeKey(); makeFirstResponder(selectionView) }
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isVisible, HotkeyConfig.isCancelKey(event.keyCode) else { return event }
+            self.cancel()
+            return nil
+        }
     }
 
-    override func cancelOperation(_ sender: Any?) { finish(nil) }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown { cancel(); return }
+        if event.type == .keyDown, !(firstResponder is NSTextView), selectionView?.nudge(with: event) == true { return }
+        super.sendEvent(event)
+    }
 
-    func cancel() { finish(nil) }
+    override func cancelOperation(_ sender: Any?) { cancel() }
+    func cancel() { close() }
 
-    private func finish(_ rect: CGRect?) {
-        guard let completion else { return }
-        self.completion = nil
-        let id = CGWindowID(windowNumber)
-        orderOut(nil)
+    var captureRect: CGRect? {
+        guard let rect = selectionView?.selection else { return nil }
+        return CGRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    override func close() {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
+        selectionView?.releaseResources()
+        selectionView = nil
         contentView = nil
-        close()
+        onAction = nil
+        orderOut(nil)
         NSCursor.arrow.set()
-        completion(rect, id)
+        let callback = onClose
+        onClose = nil
+        super.close()
+        callback?()
     }
 }
 
 @MainActor
-private final class SelectionOverlayView: NSView {
-    var onFinish: ((CGRect?) -> Void)?
-    private var startPoint: CGPoint?
-    private var selection = CGRect.zero
+final class SelectionOverlayView: NSView {
+    var onAction: ((ScreenshotAction) -> Void)?
+    var onCancel: (() -> Void)?
+    private var frozen: ScreenshotImage?
+    private let renderer: AnnotationRenderer
+    private let scale: CGFloat
+    private(set) var selection: CGRect?
+    let toolbar = ScreenshotToolbar()
+    private var message: String?
+    private var isBusy = false
+    private enum Drag {
+        case draw(CGPoint)
+        case move(CGPoint, CGRect)
+        case resize(SelectionHandle, CGRect)
+    }
+    private var drag: Drag?
 
+    init(frozen: ScreenshotImage) {
+        self.frozen = frozen
+        renderer = AnnotationRenderer(image: frozen)
+        scale = CGFloat(frozen.cgImage.width) / frozen.pointSize.width
+        super.init(frame: CGRect(origin: .zero, size: frozen.pointSize))
+        toolbar.isHidden = true
+        toolbar.onAction = { [weak self] action in self?.onAction?(action) }
+        toolbar.onCancel = { [weak self] in self?.onCancel?() }
+        addSubview(toolbar)
+        setAccessibilityLabel("截图选区：拖动框选，边框移动，八个手柄缩放，方向键微调")
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
+        guard let selection else { return }
+        addCursorRect(selection, cursor: .openHand)
+        for handle in SelectionHandle.allCases {
+            let point = handle.point(in: selection)
+            let cursor: NSCursor = (handle == .left || handle == .right) ? .resizeLeftRight : .resizeUpDown
+            addCursorRect(CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12), cursor: cursor)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.22).setFill()
-        NSBezierPath.fill(bounds)
-        guard !selection.isEmpty else { return }
-        NSColor.clear.setFill()
-        selection.fill(using: .copy)
-        NSColor.white.setStroke()
-        let border = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
+        guard let frozen, let context = NSGraphicsContext.current?.cgContext else { return }
+        AnnotationRenderer.drawUpright(frozen.cgImage, in: bounds, context: context)
+        let dim = NSBezierPath(rect: bounds)
+        if let selection { dim.appendRect(selection) }
+        dim.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.28).setFill()
+        dim.fill()
+        guard let selection else { return }
+        NSColor.controlAccentColor.setStroke()
+        let border = NSBezierPath(rect: selection)
         border.lineWidth = 1
         border.stroke()
-
-        let text = "\(Int(selection.width)) × \(Int(selection.height)) pt" as NSString
+        for handle in SelectionHandle.allCases {
+            let point = handle.point(in: selection)
+            let rect = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
+            NSColor.white.setFill(); rect.fill()
+            NSColor.controlAccentColor.setStroke(); NSBezierPath(rect: rect).stroke()
+        }
+        let label = message ?? "\(Int(selection.width)) × \(Int(selection.height)) pt"
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
         ]
-        let size = text.size(withAttributes: attributes)
-        let label = CGRect(
-            x: min(max(selection.minX, 4), max(4, bounds.maxX - size.width - 20)),
-            y: min(max(selection.minY - size.height - 16, 4), bounds.maxY - size.height - 12),
-            width: size.width + 16,
-            height: size.height + 8
-        )
-        NSColor.black.withAlphaComponent(0.8).setFill()
-        NSBezierPath(roundedRect: label, xRadius: 5, yRadius: 5).fill()
-        text.draw(at: CGPoint(x: label.minX + 8, y: label.minY + 4), withAttributes: attributes)
+        let size = (label as NSString).size(withAttributes: attributes)
+        let labelRect = CGRect(x: min(max(selection.minX, 8), bounds.maxX - size.width - 24),
+            y: max(8, selection.minY - size.height - 12), width: size.width + 16, height: size.height + 8)
+        NSColor.black.withAlphaComponent(0.85).setFill()
+        NSBezierPath(roundedRect: labelRect, xRadius: 5, yRadius: 5).fill()
+        (label as NSString).draw(at: CGPoint(x: labelRect.minX + 8, y: labelRect.minY + 4), withAttributes: attributes)
     }
 
     override func mouseDown(with event: NSEvent) {
-        startPoint = clamped(event.locationInWindow)
-        selection = .zero
-        needsDisplay = true
+        guard !isBusy else { return }
+        window?.makeFirstResponder(self)
+        message = nil
+        let point = clamped(convert(event.locationInWindow, from: nil))
+        if let selection, selection.contains(point), event.clickCount == 2 { onAction?(.copy); return }
+        if let selection, let handle = handle(at: point, selection: selection) {
+            drag = .resize(handle, selection)
+        } else if let selection, selection.contains(point) || isBorder(point, selection: selection) {
+            drag = .move(point, selection)
+        } else {
+            drag = .draw(point)
+            setSelection(nil)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let startPoint else { return }
-        let current = clamped(event.locationInWindow)
-        selection = CGRect(
-            x: min(startPoint.x, current.x), y: min(startPoint.y, current.y),
-            width: abs(current.x - startPoint.x), height: abs(current.y - startPoint.y)
-        )
+        guard !isBusy else { return }
+        let point = clamped(convert(event.locationInWindow, from: nil))
+        switch drag {
+        case .draw(let start):
+            let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                width: abs(start.x - point.x), height: abs(start.y - point.y))
+            setSelection(rect.width >= 1 && rect.height >= 1 ? rect : nil)
+        case .move(let start, let rect):
+            setSelection(SelectionGeometry.moved(rect, by: CGPoint(x: point.x - start.x, y: point.y - start.y), bounds: bounds))
+        case .resize(let handle, let rect):
+            setSelection(handle.resized(rect, to: point, bounds: bounds))
+        case nil: break
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) { mouseDragged(with: event); drag = nil }
+    override func rightMouseDown(with event: NSEvent) { onCancel?() }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func keyDown(with event: NSEvent) {
+        if HotkeyConfig.isCancelKey(event.keyCode) { onCancel?(); return }
+        if !nudge(with: event) { super.keyDown(with: event) }
+    }
+
+    @discardableResult
+    func nudge(with event: NSEvent) -> Bool {
+        guard !isBusy, let selection, [123, 124, 125, 126].contains(Int(event.keyCode)),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let amount: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        var delta = CGPoint.zero
+        switch event.keyCode {
+        case 123: delta.x = -amount
+        case 124: delta.x = amount
+        case 125: delta.y = amount
+        default: delta.y = -amount
+        }
+        setSelection(SelectionGeometry.moved(selection, by: delta, bounds: bounds))
+        return true
+    }
+
+    private func setSelection(_ rect: CGRect?) {
+        selection = rect
+        toolbar.isHidden = rect == nil
+        if let rect {
+            renderer.setSourceRect(CGRect(x: rect.minX * scale, y: rect.minY * scale,
+                width: rect.width * scale, height: rect.height * scale))
+            toolbar.frame = SelectionGeometry.toolbarFrame(selection: rect, size: toolbar.preferredSize, bounds: bounds)
+        }
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
-    override func mouseUp(with event: NSEvent) {
-        mouseDragged(with: event)
-        onFinish?(selection.width >= 1 && selection.height >= 1 ? selection : nil)
+    private func handle(at point: CGPoint, selection: CGRect) -> SelectionHandle? {
+        SelectionHandle.allCases.first {
+            let center = $0.point(in: selection)
+            return abs(point.x - center.x) <= 6 && abs(point.y - center.y) <= 6
+        }
     }
 
-    override func rightMouseDown(with event: NSEvent) { onFinish?(nil) }
-    override func cancelOperation(_ sender: Any?) { onFinish?(nil) }
-    override func keyDown(with event: NSEvent) {
-        if HotkeyConfig.isCancelKey(event.keyCode) { onFinish?(nil) }
+    private func isBorder(_ point: CGPoint, selection: CGRect) -> Bool {
+        selection.insetBy(dx: -4, dy: -4).contains(point)
+            && !selection.insetBy(dx: 4, dy: 4).contains(point)
     }
 
     private func clamped(_ point: CGPoint) -> CGPoint {
-        CGPoint(
-            x: min(max(point.x.rounded(), bounds.minX), bounds.maxX),
-            y: min(max(point.y.rounded(), bounds.minY), bounds.maxY)
-        )
+        CGPoint(x: min(max(point.x.rounded(), 0), bounds.width), y: min(max(point.y.rounded(), 0), bounds.height))
+    }
+
+    func makeImage() -> ScreenshotImage? {
+        guard selection != nil, frozen != nil else { return nil }
+        return renderer.export([])
+    }
+
+    func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy) }
+    func showMessage(_ message: String) { self.message = message; needsDisplay = true }
+
+    func releaseResources() {
+        frozen = nil
+        renderer.releaseSource()
+        onAction = nil
+        onCancel = nil
+        toolbar.onAction = nil
+        toolbar.onCancel = nil
     }
 }

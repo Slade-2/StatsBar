@@ -26,3 +26,12 @@
 - [ ] 接近全屏Retina截图绘制流畅性、真实副屏绘制位置与输出对位。
 
 原生工具读取StatsBar超时，以上真实桌面项目未完成；不将注入NSEvent和离屏渲染当作物理鼠标验收。最终停在codex/screenshot-annotate，两个提交，不推送、不合并v2，等待用户测试。原有agent.md未提交差异保持不动，不进入提交。
+
+## 一体化交互修复轮（基线 39a862d）
+
+- [x] 提交 3：先冻结鼠标屏幕，再原地框选；八手柄/边框与内部移动、方向键、重选；一行停靠工具栏；复制/保存/钉图直接完成，替换 QuickAccessOverlay。
+- [ ] 提交 4：复用原 AnnotationCanvas/Renderer/Document，选区相对像素坐标、随框移动与合成裁剪、标准 field editor；删除独立窗口。
+- [ ] clean debug/release、App打包签名、依赖/钉图/设置不变审计。
+- [ ] 冻结帧重裁内容/像素、调整与工具栏翻转、双击/取消/释放、标注回归、同启动方式CPU对比；记录真实交互边界。
+
+继续 codex/screenshot-annotate，仅追加上述两个提交，不推送、不合并。原有agent.md未提交差异保留，记录采用单独暂存追加内容的方式。

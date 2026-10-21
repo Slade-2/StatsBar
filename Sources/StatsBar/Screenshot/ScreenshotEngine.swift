@@ -49,7 +49,6 @@ struct ScreenshotGeometry {
 @MainActor
 final class ScreenshotEngine {
     var onCapture: ((CGImage, CGRect, NSScreen) -> Void)?
-    private var selectionWindow: AreaSelectionWindow?
     private var captureTask: Task<Void, Never>?
     private var isBusy = false
 
@@ -65,45 +64,36 @@ final class ScreenshotEngine {
             isBusy = false
             return
         }
-        let window = AreaSelectionWindow(screen: screen) { [weak self] rect, windowID in
+        // Capture before creating any overlay. This is the only screen read in
+        // a session; every later selection comes from this frozen native frame.
+        captureTask = Task { [weak self] in
             guard let self else { return }
-            self.selectionWindow = nil
-            guard let rect else { self.isBusy = false; return }
-            self.captureTask = Task { [weak self] in
-                guard let self else { return }
-                defer { self.captureTask = nil; self.isBusy = false }
-                do {
-                    // Let orderOut reach the compositor; also filter the overlay's ID below.
-                    try await Task.sleep(for: .milliseconds(100))
-                    let capture = try await self.capture(rect: rect, screen: screen, excluding: windowID)
-                    try Task.checkCancellation()
-                    self.onCapture?(capture.image, capture.rect, screen)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    let alert = NSAlert()
-                    alert.messageText = "截图失败"
-                    alert.informativeText = "\(error.localizedDescription)\n请检查屏幕录制权限；若刚授权，请重启 StatsBar。"
-                    alert.addButton(withTitle: "好")
-                    NSApp.activate(ignoringOtherApps: true)
-                    alert.runModal()
-                }
+            defer { self.captureTask = nil; self.isBusy = false }
+            do {
+                let capture = try await self.capture(rect: screen.frame, screen: screen)
+                try Task.checkCancellation()
+                self.onCapture?(capture.image, capture.rect, screen)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                let alert = NSAlert()
+                alert.messageText = "截图失败"
+                alert.informativeText = "\(error.localizedDescription)\n请检查屏幕录制权限；若刚授权，请重启 StatsBar。"
+                alert.addButton(withTitle: "好")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
             }
         }
-        selectionWindow = window
-        window.show()
     }
 
     func cancel() {
-        selectionWindow?.cancel()
-        selectionWindow = nil
         captureTask?.cancel()
         // An in-flight capture retains the busy gate until its defer runs.
         if captureTask == nil { isBusy = false }
     }
 
-    private func capture(rect: CGRect, screen: NSScreen, excluding windowID: CGWindowID) async throws -> (image: CGImage, rect: CGRect) {
+    private func capture(rect: CGRect, screen: NSScreen) async throws -> (image: CGImage, rect: CGRect) {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let geometry = ScreenshotGeometry(selection: rect, screenFrame: screen.frame, scale: screen.backingScaleFactor) else {
             throw CaptureError.displayUnavailable
@@ -113,7 +103,7 @@ final class ScreenshotEngine {
         guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else {
             throw CaptureError.displayUnavailable
         }
-        let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { $0.windowID == windowID })
+        let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = geometry.sourceRect
         config.width = Int(geometry.pixelRect.width)

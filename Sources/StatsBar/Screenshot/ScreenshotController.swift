@@ -4,61 +4,63 @@ import AppKit
 final class ScreenshotController {
     private let engine = ScreenshotEngine()
     private let pins = PinnedScreenshotStore()
-    private var quickAccess: QuickAccessOverlay?
-    private var annotationEditor: AnnotationWindowController?
-    private var isCancelling = false
+    private var session: AreaSelectionWindow?
+    private var outputTask: Task<Void, Never>?
 
     init() {
         engine.onCapture = { [weak self] image, rect, screen in
             guard let self else { return }
             let asset = ScreenshotImage(cgImage: image, pointSize: rect.size)
-            self.showQuickAccess(asset, rect: rect, screen: screen)
+            let window = AreaSelectionWindow(frozen: asset, screenFrame: rect)
+            window.onAction = { [weak self] action in self?.perform(action, on: screen) }
+            window.onClose = { [weak self] in
+                self?.session = nil
+                self?.outputTask?.cancel()
+            }
+            self.session = window
+            window.show()
         }
     }
 
     func trigger() {
-        if let annotationEditor {
-            annotationEditor.present()
-            return
-        }
-        quickAccess?.close()
+        if let session { session.show(); return }
         engine.trigger()
     }
 
     func cancelCapture() {
-        isCancelling = true
-        defer { isCancelling = false }
         engine.cancel()
-        quickAccess?.close()
-        annotationEditor?.cancel()
-        annotationEditor = nil
+        outputTask?.cancel()
+        session?.cancel()
+        session = nil
     }
 
-    func closeAll() {
-        cancelCapture()
-        pins.closeAll()
-    }
+    func closeAll() { cancelCapture(); pins.closeAll() }
 
-    private func showQuickAccess(_ image: ScreenshotImage, rect: CGRect, screen: NSScreen) {
-        quickAccess?.close()
-        let overlay = QuickAccessOverlay(image: image, rect: rect, screen: screen, pins: pins)
-        overlay.onClose = { [weak self] in self?.quickAccess = nil }
-        overlay.onAnnotate = { [weak self] image in
-            self?.annotate(image, rect: rect, screen: screen)
+    private func perform(_ action: ScreenshotAction, on screen: NSScreen) {
+        guard outputTask == nil, let window = session, let view = window.selectionView,
+              let rect = window.captureRect else { return }
+        if action == .pin, pins.windows.count >= PinnedScreenshotStore.limit {
+            view.showMessage("钉图已达上限（10 张）")
+            return
         }
-        quickAccess = overlay
-        overlay.show()
-    }
-
-    private func annotate(_ image: ScreenshotImage, rect: CGRect, screen: NSScreen) {
-        guard annotationEditor == nil else { annotationEditor?.present(); return }
-        let editor = AnnotationWindowController(image: image, on: screen) { [weak self] result in
-            guard let self else { return }
-            self.annotationEditor = nil
-            guard !self.isCancelling else { return }
-            self.showQuickAccess(result ?? image, rect: rect, screen: screen)
+        guard let image = view.makeImage() else { view.showMessage("无法合成截图，请重试。"); return }
+        if action == .pin {
+            if pins.pin(image, at: rect, on: screen) { window.close() }
+            return
         }
-        annotationEditor = editor
-        editor.present()
+        view.setBusy(true)
+        outputTask = Task { [weak self, weak window, weak view] in
+            defer { self?.outputTask = nil }
+            do {
+                if action == .save { _ = try await ScreenshotOutput.save(image) }
+                else { try await ScreenshotOutput.copy(image) }
+                guard !Task.isCancelled else { return }
+                window?.close()
+            } catch {
+                guard !Task.isCancelled else { return }
+                view?.setBusy(false)
+                view?.showMessage(error.localizedDescription)
+            }
+        }
     }
 }

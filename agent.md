@@ -378,3 +378,13 @@
 - main b4362dc与最终v2均同open -n .app启动、仅单实例、无窗口、预热10秒、2×15秒累计CPU。首轮main3.999%、v2 4.332%有差异，主动复测后main 4.065/4.199%（均值4.132%）、v2 4.133/4.199%（均值4.166%），未见持续回退，不证明长期严格一致；原始首轮与复测日志均保留。源码新增逻辑无空闲定时器或轮询。
 - 浏览器本地file URL被策略拒绝，未绕过，改用公开页尝试前台触发；正式StatsBar完整路径AX读取仍timeoutReached，无法确认真实选区/编辑器交互。测试页已关闭。editor-preview.png的cacheDisplay原生控件文字不完整，不作为完整UI视觉验收；native-all-tools.png是真实Renderer原生导出。中文输入法/真实鼠标与键盘、接近全屏Retina流畅性、真实副屏对位及外部保存/钉图交互仍待用户实测。
 - 详细证据和harness在ignored build/verification/screenshot-annotate/VERIFICATION.md。v2按核心编辑器/悬浮条接入两个提交停在codex/screenshot-annotate，不推送、不合并，最终App已运行供测试。原有agent.md差异仅比较时HEAD blob hash变更，归一化后逐字节相同，未纳入任一提交。
+
+
+## 2026-10-21 截图 v2 修复：提交 3（原地冻结选区）
+
+- 用户反馈原来的“悬浮条→标注新窗口”操作割裂。本轮继续39a862d上的codex/screenshot-annotate，追加提交，不新建分支、不推送、不合并。原有agent.md未提交记录保持原样，采用HEAD正文加本次追加记录单独暂存，不包含原差异。
+- ScreenshotEngine先按鼠标所在屏幕抓一次原生分辨率整屏，再由ScreenshotController显示唯一AreaSelectionWindow；overlay尚未创建，因此不会入镜。权限预检/单次请求及引导不改，无新增常驻计时器。所有后续选区从同一冻结帧裁出，不再读取桌面。
+- 改造原选区overlay：框选后保留，选区外暗化、八手柄缩放、边框/内部拖动、方向键1pt/Shift10pt、选区外重新框选。一行工具栏默认下方、底部放不下翻上方、近全屏贴内部底边，根视图承载不受选区裁剪；双击内部完成，Esc/右键/✗取消，复制/保存/钉图直接结束。删除QuickAccessOverlay及旧二段入口，钉图本体、上限和设置不动。
+- 仅给原Renderer补sourceRect和releaseSource：对象绘图路径保留，完成在原选区像素尺寸上下文里直接输出独立图像，不把CGImage.cropping共享的整屏底层数据带进钉图。关闭显式清空view/Renderer冻结引用和临时Esc监听，即便AppKit仍持有window或测试持有旧view也不持有冻结帧。输出编码期间锁选区，取消继续可用，失败保留会话提示。
+- swift build、独立真实源码harness通过（零warning）：移动前后输出像素对应冻结帧不同位置；200×100pt→400×200px；八方向手柄和缩放输出尺寸、1/10pt微调、负坐标屏幕转换、外部重选、工具栏下/上/内翻转与钳制、双击完成、三条取消路径、持有输出/旧view时冻结对象仍立即释放。标注融合和标准field editor在提交4进行。
+- 工具编辑第一次试图在同一个apply_patch里Delete/Add同一路径被拒绝，未改文件；改用整段替换后成功。产品编译未遇错误。验证代码和日志在ignored build/verification/screenshot-inplace。
