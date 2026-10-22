@@ -98,9 +98,16 @@
 
 ## 钉图修复轮5（基线dc647db）
 
-- [x] 提交15：PinOCR常驻日志、真实App两来源取证(a/e5rt)，先汇报再定向新CPU请求重试；单击清选区、识别后刷新已开菜单及源码回归通过，修复后App实测待最终签名包。
+- [x] 提交15：PinOCR常驻日志、真实App取证(a/e5rt)；CPU重试与同进程revision2在真实多图复现失败，最终每job独立Vision进程/并发2/20秒期限；单击清选区、交付刷新菜单、真实五图及截图直钉通过。
 - [x] 提交16：初始显示宽度基准的缩放角标，滚轮/拖角共同更新，0.8秒淡出。
-- [ ] 提交17：R2-Tools Dev稳定签名、缺身份失败、两次打包及权限保留验证。
-- [ ] clean debug/release/打包0warning、真实深浅图/五图、交互与生命周期/CPU回归。
+- [x] 提交17：R2-Tools Dev稳定签名、缺身份失败、两次正式打包/strict校验；用户首次授权后重签包两次重启保持录屏/AX=true，真实SCK截图成功。
+- [x] clean debug/release/打包0warning、真实深浅/五图、选字/角标/出口/生命周期与CPU对比；实体拖角/跨屏和更广字体准确率留用户。
 
 继续codex/screenshot-annotate，不推送/合并。原agent.md未提交差异原样保留，仅本任务追加记录独立入提交。
+
+
+修复轮5最终结论：实际perform错误是TextRecognition.CRImageReaderError/code1，E5RT precompiled operation失败/13（真实capture job8FC4BA81）；不是暗图0行，不加反色。单图/synthetic通过不足以证明修复，实际五图发现CPU恢复及单纯revision2方案均不足，最终独立worker进程隔离系统运行时，限定2并发/20秒终止/关窗取消，PNG管道不落盘。macOS27一开始用支持的revision2，其他版本保留默认；逐字模型、排序、语言及无纠错不变。最终真实五图32/22/6/130/31行，整批约3.77秒；新签名真实SCK深色聊天1450×190px直钉0.294秒/3行，原生拖选⌘C精确StatsBar，滚轮110%角标和高亮贴合。
+
+clean debug/release、两次正式打包、codesign严格验证、最终OCR/Selection/Lifecycle/Flow/Zoom/Deadline源码harness均0warning。56完成+10取消，图片/结果/窗口弱引用释放，暖机后父进程RSS约286.3MiB稳定；故意挂起worker20.15秒终止且失败交付，无常驻轮询。用户手动完成身份切换后的首次录屏/辅助功能授权，授权后重新签名/重启日志两次均true且实际SCK成功；最终正式App已删除全部临时验证入口。详细日志/原生图片/边界在ignored build/verification/screenshot-round5/VERIFICATION.md。全局实体快捷键、真实拖角/跨屏及更多字体留用户体验，不声称自动化注入等价实体。分支不推送不合并，原agent.md五行未提交差异逐字保留。
+
+CPU首轮短预热4.066/6.498%保留；换序/双方统一30秒预热复测main4.166%、本分支3.966%，未复现持续回退，首轮环境差异未确认。隔离设置域清理、用户设置字节SHA未变。

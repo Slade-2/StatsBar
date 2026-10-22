@@ -529,3 +529,16 @@
 - 每次变化取消前一次delay及进行中的fade，重新显示，末次0.8秒后0.15秒系统淡出；Task弱引用窗口，close取消Task并移除resize observer。没有常驻计时器/轮询，复制保存仍只编码原CGImage。
 - Zoom源码harness通过初始隐藏/100基准、滚轮110%、frame模拟拖角150%、连续变化重置0.8秒、淡出与鼠标穿透、复制PNG逐字节等于原图；原生CUA悬停滚一档，窗口截图1384→1522px，角标显示110%，取证native-zoom.png。自动化真实拖角此前已确认接口不可靠，本轮不冒称物理拖角通过，Notification尺寸路径已验证。
 - 初次测试忘清剪贴板导致读到旧PNG断言失败，修测试先clear并等待新数据后通过；测试weak变量未改动警告补清引用消除。产品无对应问题，Zoom/UI/Selection最终构建日志0warning。仅钉图装饰层改动，截图/标注/设置不变；最终clean与signed App回归在提交17统一执行。
+
+
+## 2026-10-22 钉图修复轮5：提交17（自签身份、最终OCR修正与验收）
+
+- scripts/build-app.sh仅在原构建步骤之前查找keychain的R2-Tools Dev（用find-identity得到指纹），缺失明确报错退出；原末尾签名改该指纹/--timestamp=none，其余打包流程不动。没有ad-hoc回退，无新增依赖。最终两次正式打包均Authority=R2-Tools Dev、相同certificate leaf/指定要求，strict校验通过；缺身份stub在执行Swift前退出。身份第一次切换确实使录屏/AX预检false，用户自行授权后，两次重签/重启日志均preflight=true/accessibility=true，第二次实际SCK截图成功，无删除TCC项或再次授权。
+- 后续真实多图压力测试推翻上面提交15记录中的“新CPU请求重试足够”以及中间“只用revision2足够”的结论：同一真实App里第一图成功，随后4图继续E5RT13（actual-five-oslog.txt）。以上尝试均已从产品移除；不能用合成图或单张成功代替真实App结论。提交15最终实现为每job单独Vision进程，父进程utility队列最多2并发，子进程20秒alarm期限、关窗立即终止；通过同一签名可执行文件早期内部worker入口，先于NSApplication/monitor创建，无额外可执行资源/依赖/用户入口。输入临时PNG走pipe、不落盘，结果只含字符串与归一化框；临时4096缩图在等worker之前释放。Pipe防SIGPIPE，输出读完再wait避免管道满死锁，失败/超时/交付始终记日志。
+- macOS27每个全新worker从首请求统一用supported revision2，避开default3冷启动E5RT配置与14–32秒延迟；其他OS保留默认。accurate/中英简繁/无语言纠错、原逐字框和排序算法不变，仅移动到worker。框架内部E5RT确切故障原因无法从公开错误进一步确认，独立进程是连续真实样本验证的规避，不把它说成已证实Apple内部根因。没命中暗图0行(b)，所以不加反色。
+- 最终真实R2签名App经原Controller剪贴板pin连续五张真实深色/白底文档/大UI图，32/22/6/130/31行，整批3.77秒内交付，无error；用户原始深色失败图为其中第一张。第二次重签后的实际SCK冻结真实深色聊天→原生框选/点钉图，source=capture job96CF1F05（1450×190px）0.294175秒/3行/交付；原生拖选CmdC精确“StatsBar”，原生滚轮1450→1596px显示110%且高亮贴合。证据isolation-actual-five-oslog.txt/isolation-capture-oslog.txt与isolation-real-capture-*.png/txt，不再只用合成图；临时诊断驱动源码已恢复，最终正常App strings没有任何--verify-*入口/菜单。
+- 最终clean swift build 15.97秒、release28.86秒、正常scripts/build-app.sh release两次、codesign严格校验、git diff --check通过；最终OCR/Selection/Lifecycle/Zoom/Flow/Deadline源码harness构建0warning/0error，Package.swift/Package.resolved无diff。单击文字后CmdC原PNG字节相同、真正拖选仍文字；同一earlyMenu识别后变enabled、无字图禁用；5000→4096临时图与中英简繁/代码数字；归一化选择缩放、原PNG不含角标、两尺寸通知及0.8秒重置/淡出；保存目录/回退/同秒命名、标注合成pin、10上限/释放、双击复制均通过。
+- 最终生命周期56完成+10排队/运行中取消，原像素CGDataProvider/结果/窗口弱引用全释放，每批store/NSApp.windows空，父RSS暖机后末三批286.31/286.31/286.33MiB稳定，无遗留OCR子进程。ignored worker副本故意sleep30，关闭取消无交付，未关闭job20.15秒被SIGALRM终止、父进程空交付且timeout=true日志，验证单job不会无限堵队列；生产无故障注入/常驻timer。
+- 原生CUA实际拖角接口仍不可靠，setFrame覆盖同一resize通知链；实体拖角/跨屏/桌面及更广字体、小字准确率留用户。全局Carbon合成键未触发，因此新签名实际SCK流程使用临时启动驱动调用同一生产Controller，之后原生鼠标框选/钉图/拖选；不冒称已用实体快捷键重验。完整证据ignored build/verification/screenshot-round5/VERIFICATION.md。
+- 同R2签名/同配置/同open -n方式CPU对比，首轮预热10秒main均值4.066%、分支6.498%，未把偏高样本删掉（idle-first-*.json）；取样主线程主要wait、既有GPU/采样线程，无OCR job/子进程。换序并两者都预热30秒/2×15秒复测，main 4.199/4.132%（均值4.166%），分支3.932/3.999%（均值3.966%），未复现持续回退；首次差异的具体环境原因未确认，不声称统计严格一致。隔离设置域清理，原用户StatsBar.Settings字节SHA不变，最终正常release App重启供测试。
+- 15/16/17三追加提交停codex/screenshot-annotate，不推送不合并不改main；原agent.md五行未提交差异规范化patch逐字一致，仅本任务追加记录独立暂存。
