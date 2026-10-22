@@ -475,3 +475,12 @@
 - 临时harness pngData抛错/可选类型与private属性误用编译错误修正；weak资源探针warning通过显式释放测试弱引用后归零。曾在Options编译期间改同一源文件触发modified during build，等源码稳定后单独重编全通过，无产品绕过。
 - 顺序同open -n .app、预热10秒、2×15秒累计CPU：main4.133/4.132%（均值4.133%），分支3.665/3.800%（均值3.733%）；74个基线源码/构建文件逐blob匹配b4362dc，先schema7主线再分支实际回写8，不并行跑编译/UI；短测未见回退。完整证据ignored build/verification/screenshot-round3/VERIFICATION.md，临时保存测试文件/目录已清。
 - 按8/9/10/11四个追加提交停在codex/screenshot-annotate，未推送/合并/main改动；最终测试App保持运行。原agent.md未提交5行差异原样保留，仅本任务追加记录独立入提交。
+
+
+## 2026-10-21 钉图修复轮4：提交12（滚轮缩放）
+
+- 继续766be91上的codex/screenshot-annotate，按12/13/14追加、不推送/合并。原agent.md未提交差异保存并原样保留，仅追加记录独立暂存；任务沿用SCREENSHOT_ANNOTATION_TASK.md。
+- 钉图view→panel滚轮直接转发，不makeKey/activate；复用ScreenshotScrollSteps的离散1格/精细delta累计10/每事件最多一步。乘1.1或其倒数，300ms静默后下次事件重置（无计时器）；修改原window frame，拖角仍用同一frame，无显示bitmap副本。
+- 按当前显示器visibleFrame与原aspect计算100pt最小宽/屏幕最大尺寸，中心锚点后钳位置；考虑content/frame差和screen backing像素对齐。AppKit会把440.00000000000006向上变441、origin半pt也取整；像素对齐并在一段滚动内携带未取整中心，避免逐事件累积漂移，边缘钳制/外部拖角尺寸变化后更新锚点。
+- swift build、WheelChecks实际源码harness通过0warning：非key面板的view→panel路径不激活、1.1及倒数、中心误差≤半pt、精细2delta×5一步/静默重置、单事件大delta仅一步、100pt与最大边界、负坐标/极长竖图、模拟拖角后的下一滚轮用新尺寸。实体滚轮/触控板仍待用户（原生自动化接口此前不支持）。
+- 初次边界探针对浮点CGRect.contains严格比较失败，容差0.001后覆盖不足1e-12边界误差；随后真实NSPanel探针暴露上述441pt向上取整与初始1pt差，已按根因修复，未放宽1.1尺寸断言。原生NSPanel位置最多半pt对齐误差写入断言，非声称亚像素窗口可定位。

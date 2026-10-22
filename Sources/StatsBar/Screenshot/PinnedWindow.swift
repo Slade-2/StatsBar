@@ -56,6 +56,10 @@ final class PinnedWindow: NSPanel {
     private var outputTask: Task<Void, Never>?
     private let saveDirectory: () -> String
     private var hud: ScreenshotHUD?
+    private var wheel = ScreenshotScrollSteps()
+    private var lastScrollTime: TimeInterval?
+    private var wheelCenter: CGPoint?
+    private var lastWheelFrame: CGRect?
 
     init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, saveDirectory: @escaping () -> String = { "~/Pictures" }) {
         self.saveDirectory = saveDirectory
@@ -82,7 +86,7 @@ final class PinnedWindow: NSPanel {
         contentMinSize = CGSize(width: min(40, size.width), height: min(40, size.height))
         imageView.autoresizingMask = [.width, .height]
         imageView.setAccessibilityLabel("钉图")
-        imageView.setAccessibilityHelp("拖动移动；拖动边角等比缩放；右键复制、保存或关闭。")
+        imageView.setAccessibilityHelp("拖动移动；滚轮或拖动边角等比缩放；右键复制、保存或关闭。")
         contentView = imageView
     }
 
@@ -94,6 +98,33 @@ final class PinnedWindow: NSPanel {
     override func keyDown(with event: NSEvent) {
         if HotkeyConfig.isCancelKey(event.keyCode) { close(); return }
         super.keyDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard imageView.image != nil, let screen = screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        // Match the shared control's quiet-period reset without scheduling a
+        // timer: the next event starts a fresh accumulation after 300ms.
+        if let lastScrollTime, event.timestamp - lastScrollTime > 0.3 || event.timestamp < lastScrollTime {
+            wheel.reset(); wheelCenter = nil
+        }
+        if lastWheelFrame != frame { wheelCenter = nil }
+        if wheelCenter == nil { wheelCenter = CGPoint(x: frame.midX, y: frame.midY) }
+        lastScrollTime = event.timestamp
+        let step = wheel.step(event)
+        let finished = event.phase.contains(.ended) || event.phase.contains(.cancelled) || event.momentumPhase.contains(.ended)
+        defer { if finished { wheel.reset(); wheelCenter = nil; lastWheelFrame = nil } }
+        guard step != 0, let center = wheelCenter else { return }
+        let content = contentRect(forFrameRect: frame)
+        let chrome = CGSize(width: frame.width - content.width, height: frame.height - content.height)
+        let basis = CGRect(x: center.x - frame.width / 2, y: center.y - frame.height / 2, width: frame.width, height: frame.height)
+        let next = PinnedWindowGeometry.scaled(basis, by: pow(1.1, CGFloat(step)), aspect: aspectRatio,
+            visible: visible, chrome: chrome, scale: screen.backingScaleFactor)
+        setFrame(next, display: true)
+        // Carry the sub-point center through one gesture so AppKit's frame
+        // alignment cannot accumulate half-point drift on every event.
+        wheelCenter = CGPoint(x: next.midX, y: next.midY)
+        lastWheelFrame = frame
     }
 
     @objc func copy(_ sender: Any?) { copyImage() }
@@ -154,6 +185,23 @@ final class PinnedWindow: NSPanel {
     }
 }
 
+enum PinnedWindowGeometry {
+    static func scaled(_ frame: CGRect, by factor: CGFloat, aspect: CGSize, visible: CGRect,
+                       chrome: CGSize = .zero, scale: CGFloat = 1) -> CGRect {
+        guard aspect.width > 0, aspect.height > 0, visible.width > chrome.width, visible.height > chrome.height, scale > 0 else { return frame }
+        let ratio = aspect.width / aspect.height
+        let maximum = min(visible.width - chrome.width, (visible.height - chrome.height) * ratio)
+        let proposed = min(max((frame.width - chrome.width) * factor, min(100, maximum)), maximum)
+        let width = min(maximum, (proposed * scale).rounded() / scale)
+        // Align before setFrame: a value like 440.00000000000006 otherwise
+        // gets rounded UP by AppKit. Include the panel's native resize border.
+        let size = CGSize(width: width + chrome.width,
+                          height: min(visible.height, (width / ratio * scale).rounded() / scale + chrome.height))
+        return ScreenshotWindowLayout.clamped(CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                                     width: size.width, height: size.height), to: visible)
+    }
+}
+
 /// Like Shotnix's NSImageView subclass, drags pass to the window. Drawing uses
 /// the original CGImage directly; resizing only changes this view's bounds.
 @MainActor
@@ -173,6 +221,7 @@ private final class DraggablePinnedImageView: NSView {
         window?.performDrag(with: event)
     }
 
+    override func scrollWheel(with event: NSEvent) { window?.scrollWheel(with: event) }
     override func rightMouseDown(with event: NSEvent) { window?.rightMouseDown(with: event) }
 
     override func draw(_ dirtyRect: NSRect) {
