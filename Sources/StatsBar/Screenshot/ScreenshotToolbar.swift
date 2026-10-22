@@ -1,9 +1,9 @@
 import AppKit
 
-enum ScreenshotAction { case copy, save, pin }
+enum ScreenshotAction { case copy, save, pin, scroll }
 
 @MainActor
-final class ScreenshotToolbar: NSVisualEffectView {
+final class ScreenshotToolbar: ScreenshotMenuView {
     var onAction: ((ScreenshotAction) -> Void)?
     var onCancel: (() -> Void)?
     private let row = NSStackView()
@@ -12,6 +12,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
     private var undoButton: NSButton!
     private var redoButton: NSButton!
     private var busy = false
+    private var scrollButton: NSButton!
 
     init() {
         super.init(frame: .zero)
@@ -49,6 +50,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
         undoButton = addButton("arrow.uturn.backward", help: "撤销 ⌘Z", action: #selector(undoAction))
         redoButton = addButton("arrow.uturn.forward", help: "重做 ⌘⇧Z", action: #selector(redoAction))
         addSeparator()
+        scrollButton = addButton("arrow.down.to.line.compact", help: "长截图", action: #selector(startScroll))
         addButton("pin", help: "钉图", action: #selector(pin))
         addButton("square.and.arrow.down", help: "保存到设置目录", action: #selector(save))
         addButton("xmark", help: "取消（Esc / 右键）", action: #selector(cancel))
@@ -60,7 +62,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
 
     @discardableResult
     private func addButton(_ symbol: String, help: String, action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: help)!, target: self, action: action)
+        let button = ScreenshotToolbarButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: help)!, target: self, action: action)
         button.isBordered = false
         button.toolTip = help
         button.setAccessibilityLabel(help)
@@ -88,6 +90,8 @@ final class ScreenshotToolbar: NSVisualEffectView {
             button.contentTintColor = canvas.tool?.rawValue == button.tag ? .controlAccentColor : .labelColor
             button.state = canvas.tool?.rawValue == button.tag ? .on : .off
         }
+        scrollButton.isEnabled = !busy && canvas.document.objects.isEmpty && canvas.textEditor == nil
+        scrollButton.toolTip = canvas.document.objects.isEmpty && canvas.textEditor == nil ? "长截图" : "长截图需清除全部标注后使用"
         undoButton.isEnabled = !busy && (canvas.document.canUndo || canvas.textEditor != nil)
         redoButton.isEnabled = !busy && canvas.document.canRedo
     }
@@ -107,6 +111,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
     @objc private func undoAction() { canvas?.undoAnnotation() }
     @objc private func redoAction() { canvas?.redoAnnotation() }
 
+    @objc private func startScroll() { onAction?(.scroll) }
     @objc private func pin() { onAction?(.pin) }
     @objc private func save() { onAction?(.save) }
     @objc private func cancel() { onCancel?() }
