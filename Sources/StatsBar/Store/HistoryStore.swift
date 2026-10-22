@@ -63,10 +63,6 @@ final class HistoryStore: ObservableObject {
                 _ = configureDatabase()
             }
         }
-
-        syncDatabaseQueue {
-            performMaintenance(now: Date())
-        }
     }
 
     deinit {
@@ -75,6 +71,13 @@ final class HistoryStore: ObservableObject {
 
     func start() {
         guard maintenanceTimer == nil else { return }
+
+        // Let applicationDidFinishLaunching return before queuing startup work.
+        DispatchQueue.main.async { [weak self] in
+            self?.databaseQueue.async { [weak self] in
+                self?.performMaintenance(now: Date())
+            }
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: databaseQueue)
         timer.schedule(
