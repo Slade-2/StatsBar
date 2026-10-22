@@ -48,7 +48,7 @@ final class ScreenshotController {
         let rect = CGRect(x: visible.midX - min(image.pointSize.width, visible.width) / 2,
                           y: visible.midY - min(image.pointSize.height, visible.height) / 2,
                           width: image.pointSize.width, height: image.pointSize.height)
-        pins.pin(image, at: rect, on: screen)
+        pins.pin(image, at: rect, on: screen, source: "clipboard")
     }
 
     private func showHUD(_ message: String, on screen: NSScreen) {
@@ -78,7 +78,7 @@ final class ScreenshotController {
         }
         guard let image = view.makeImage() else { view.showMessage("无法合成截图，请重试。"); return }
         if action == .pin {
-            if pins.pin(image, at: rect, on: screen) { window.close() }
+            if pins.pin(image, at: rect, on: screen, source: "capture") { window.close() }
             return
         }
         view.setBusy(true)

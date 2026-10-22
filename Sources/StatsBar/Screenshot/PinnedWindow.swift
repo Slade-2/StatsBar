@@ -33,9 +33,9 @@ final class PinnedScreenshotStore {
     private(set) var windows: [PinnedWindow] = []
 
     @discardableResult
-    func pin(_ image: ScreenshotImage, at rect: CGRect, on screen: NSScreen) -> Bool {
+    func pin(_ image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, source: String = "unspecified") -> Bool {
         guard windows.count < Self.limit else { return false }
-        let window = PinnedWindow(image: image, at: rect, on: screen, saveDirectory: { [weak self] in self?.saveDirectory ?? "~/Pictures" })
+        let window = PinnedWindow(image: image, at: rect, on: screen, source: source, saveDirectory: { [weak self] in self?.saveDirectory ?? "~/Pictures" })
         window.onClose = { [weak self, weak window] in
             self?.windows.removeAll { $0 === window }
         }
@@ -56,6 +56,7 @@ final class PinnedWindow: NSPanel {
     private var outputTask: Task<Void, Never>?
     private var outputIsImageCopy = false
     private var recognition: PinnedTextRecognition?
+    private weak var activeTextMenu: NSMenu?
     private let saveDirectory: () -> String
     private var hud: ScreenshotHUD?
     private var wheel = ScreenshotScrollSteps()
@@ -63,7 +64,7 @@ final class PinnedWindow: NSPanel {
     private var wheelCenter: CGPoint?
     private var lastWheelFrame: CGRect?
 
-    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, saveDirectory: @escaping () -> String = { "~/Pictures" }) {
+    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, source: String = "unspecified", saveDirectory: @escaping () -> String = { "~/Pictures" }) {
         self.saveDirectory = saveDirectory
         let visible = screen.visibleFrame
         let scale = min(1, min(visible.width / image.pointSize.width, visible.height / image.pointSize.height))
@@ -91,9 +92,10 @@ final class PinnedWindow: NSPanel {
         imageView.setAccessibilityLabel("钉图")
         imageView.setAccessibilityHelp("文字可拖选，⌘C复制选区、⌘A全选文字；空白处拖动移动，滚轮或拖角缩放，右键更多操作。")
         contentView = imageView
-        recognition = PinnedTextRecognition(image: image.cgImage) { [weak self] content in
+        recognition = PinnedTextRecognition(image: image.cgImage, sourceName: source) { [weak self] content in
             guard let self, self.imageView.image != nil else { return }
             self.imageView.recognizedText = content
+            self.refreshTextMenu()
             self.recognition = nil
         }
     }
@@ -180,7 +182,13 @@ final class PinnedWindow: NSPanel {
             item.isEnabled = enabled
             menu.addItem(item)
         }
+        activeTextMenu = menu
         return menu
+    }
+
+    private func refreshTextMenu() {
+        activeTextMenu?.items.first { $0.action == #selector(copySelectedText) }?.isEnabled = imageView.selectedText != nil
+        activeTextMenu?.items.first { $0.action == #selector(copyAllText) }?.isEnabled = imageView.recognizedText?.lines.isEmpty == false
     }
 
     @objc private func copySelectedText() {
@@ -231,6 +239,7 @@ final class PinnedWindow: NSPanel {
     }
 
     override func close() {
+        activeTextMenu?.cancelTracking(); activeTextMenu = nil
         recognition?.cancel(); recognition = nil
         imageView.recognizedText = nil
         outputTask?.cancel()
@@ -320,7 +329,13 @@ private final class DraggablePinnedImageView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if selectingText { mouseDragged(with: event) }
+        if selectingText {
+            mouseDragged(with: event)
+            if let selection, selection.extent == selection.anchor {
+                self.selection = nil
+                needsDisplay = true
+            }
+        }
         selectingText = false
     }
 

@@ -1,13 +1,15 @@
 import AppKit
-import Vision
+import ImageIO
+import Darwin
+import OSLog
 
-struct PinnedTextCharacter: Sendable {
+struct PinnedTextCharacter: Codable, Sendable {
     let text: String
     /// Vision coordinates: normalized, origin at the image's bottom left.
     let box: CGRect
 }
 
-struct PinnedTextLine: Sendable {
+struct PinnedTextLine: Codable, Sendable {
     let text: String
     let box: CGRect
     let characters: [PinnedTextCharacter]
@@ -22,28 +24,39 @@ final class PinnedTextContent: Sendable {
     init(lines: [PinnedTextLine]) { self.lines = lines }
 }
 
-/// One utility-queue pass per pin. Serial execution limits Vision's peak memory
-/// across ten pins; queued cancellation releases the source before work starts.
+/// At most two isolated Vision processes run concurrently. Queued cancellation
+/// releases the source; closing a running pin terminates its worker immediately.
 final class PinnedTextRecognition: @unchecked Sendable {
-    private static let queue = DispatchQueue(label: "StatsBar.pin-text", qos: .utility)
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "StatsBar.pin-text"
+        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+    private static let log = Logger(subsystem: "com.example.StatsBar", category: "PinOCR")
+    private let job = UUID().uuidString
+    private let queued = ProcessInfo.processInfo.systemUptime
     private let lock = NSLock()
     private var source: CGImage?
-    private var request: VNRecognizeTextRequest?
+    private var process: Process?
     private var completion: (@MainActor (PinnedTextContent) -> Void)?
     private var cancelled = false
 
-    init(image: CGImage, completion: @escaping @MainActor (PinnedTextContent) -> Void) {
+    init(image: CGImage, sourceName: String = "unspecified", completion: @escaping @MainActor (PinnedTextContent) -> Void) {
         source = image
         self.completion = completion
-        Self.queue.async { [weak self] in self?.run() }
+        Self.log.notice("job=\(self.job, privacy: .public) queued source=\(sourceName, privacy: .public) pixels=\(image.width)x\(image.height) bpc=\(image.bitsPerComponent) bpp=\(image.bitsPerPixel) row=\(image.bytesPerRow)")
+        Self.queue.addOperation { [weak self] in self?.run() }
     }
 
     func cancel() {
         lock.lock()
         cancelled = true; source = nil; completion = nil
-        let active = request
+        let active = process
         lock.unlock()
-        active?.cancel()
+        Self.log.notice("job=\(self.job, privacy: .public) cancel active=\(active != nil)")
+        if let active, active.isRunning { active.terminate() }
     }
 
     private var isCancelled: Bool {
@@ -51,51 +64,87 @@ final class PinnedTextRecognition: @unchecked Sendable {
         return cancelled
     }
 
+    private func inputData() -> Data? {
+        lock.lock()
+        let image = source
+        source = nil
+        let stopped = cancelled
+        lock.unlock()
+        guard !stopped, let image, let input = Self.recognitionImage(image) else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, input, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
     private func run() {
-        autoreleasepool {
-            lock.lock()
-            let image = source
-            source = nil
-            let stopped = cancelled
-            lock.unlock()
-            guard !stopped, let image else { return }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-            request.usesLanguageCorrection = false
-            request.preferBackgroundProcessing = true
+        Self.log.notice("job=\(self.job, privacy: .public) start queuedSeconds=\(ProcessInfo.processInfo.systemUptime - self.queued)")
+        // Release the optional downsample before waiting for the child. No image
+        // or OCR input is written to disk or kept in the recognition result.
+        guard let data = autoreleasepool(invoking: { inputData() }), !isCancelled else {
+            Self.log.notice("job=\(self.job, privacy: .public) input unavailable or cancelled=\(self.isCancelled)")
+            if !isCancelled { deliver(PinnedTextContent(lines: [])) }
+            return
+        }
+        let worker = Process()
+        worker.executableURL = Bundle.main.executableURL
+        worker.arguments = [PinnedTextWorker.argument, job]
+        worker.qualityOfService = .utility
+        let input = Pipe(), output = Pipe()
+        worker.standardInput = input
+        worker.standardOutput = output
+        worker.standardError = FileHandle.nullDevice
+        // Cancelling a child during input transfer must not deliver SIGPIPE to
+        // the application. This flag applies only to this pipe descriptor.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        defer {
+            try? input.fileHandleForWriting.close()
+            try? output.fileHandleForReading.close()
+            lock.lock(); process = nil; lock.unlock()
+        }
+        do {
             lock.lock()
             if cancelled { lock.unlock(); return }
-            self.request = request
+            process = worker
+            do { try worker.run() } catch { lock.unlock(); throw error }
             lock.unlock()
-            defer { lock.lock(); self.request = nil; lock.unlock() }
-            // The optional downsample lives only on this worker's stack. No
-            // second full-size display bitmap or persistent OCR bitmap exists.
-            guard let input = Self.recognitionImage(image), !isCancelled else { return }
-            do {
-                try VNImageRequestHandler(cgImage: input, orientation: .up).perform([request])
-                guard !isCancelled else { return }
-                var lines: [PinnedTextLine] = []
-                for observation in request.results ?? [] {
-                    guard !isCancelled else { return }
-                    if let line = Self.line(observation) { lines.append(line) }
-                }
-                deliver(PinnedTextContent(lines: Self.readingOrder(lines)))
-            } catch {
-                // Failure has the same silent, fully functional image-only
-                // result as an empty picture; it never adds progress/error UI.
-                deliver(PinnedTextContent(lines: []))
+            try? input.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+            try input.fileHandleForWriting.write(contentsOf: data)
+            try input.fileHandleForWriting.close()
+            let result = output.fileHandleForReading.readDataToEndOfFile()
+            worker.waitUntilExit()
+            guard !isCancelled else {
+                Self.log.notice("job=\(self.job, privacy: .public) deliver suppressed cancelled after worker")
+                return
             }
+            guard worker.terminationReason == .exit, worker.terminationStatus == 0 else {
+                Self.log.error("job=\(self.job, privacy: .public) worker failed status=\(worker.terminationStatus) timeout=\(worker.terminationReason == .uncaughtSignal && worker.terminationStatus == SIGALRM)")
+                deliver(PinnedTextContent(lines: []))
+                return
+            }
+            let decoded = try JSONDecoder().decode(PinnedTextWorkerResult.self, from: result)
+            deliver(PinnedTextContent(lines: decoded.lines))
+        } catch {
+            if worker.isRunning { worker.terminate(); worker.waitUntilExit() }
+            let failure = error as NSError
+            Self.log.error("job=\(self.job, privacy: .public) worker failed domain=\(failure.domain, privacy: .public) code=\(failure.code) description=\(failure.localizedDescription, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            deliver(PinnedTextContent(lines: []))
         }
     }
 
     private func deliver(_ content: PinnedTextContent) {
+        let job = job
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                Self.log.notice("job=\(job, privacy: .public) deliver suppressed released")
+                return
+            }
             self.lock.lock()
             let callback = self.cancelled ? nil : self.completion
             self.completion = nil
             self.lock.unlock()
+            Self.log.notice("job=\(job, privacy: .public) deliver executed=\(callback != nil) lines=\(content.lines.count)")
             callback?(content)
         }
     }
@@ -114,39 +163,4 @@ final class PinnedTextRecognition: @unchecked Sendable {
         return context.makeImage()
     }
 
-    private static func line(_ observation: VNRecognizedTextObservation) -> PinnedTextLine? {
-        guard let best = observation.topCandidates(1).first, !best.string.isEmpty else { return nil }
-        let text = best.string
-        let count = text.count
-        let lineBox = observation.boundingBox
-        var index = text.startIndex
-        var characters: [PinnedTextCharacter] = []
-        while index < text.endIndex {
-            let end = text.index(after: index)
-            let fallback = CGRect(x: lineBox.minX + lineBox.width * CGFloat(characters.count) / CGFloat(count),
-                                  y: lineBox.minY, width: lineBox.width / CGFloat(count), height: lineBox.height)
-            let detected = (try? best.boundingBox(for: index..<end))?.boundingBox
-            let clipped = (detected ?? fallback).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-            characters.append(PinnedTextCharacter(text: String(text[index..<end]), box: clipped.isNull || clipped.isEmpty ? fallback : clipped))
-            index = end
-        }
-        return PinnedTextLine(text: text, box: lineBox, characters: characters)
-    }
-
-    private static func readingOrder(_ lines: [PinnedTextLine]) -> [PinnedTextLine] {
-        // Group coincident rows first, then sort within each row. A pairwise
-        // fuzzy-Y comparator would be non-transitive for differing font sizes.
-        let topDown = lines.sorted { $0.box.midY > $1.box.midY }
-        var rows: [[PinnedTextLine]] = []
-        for line in topDown {
-            if let row = rows.indices.first(where: { index in
-                rows[index].contains { other in
-                    let overlap = min(line.box.maxY, other.box.maxY) - max(line.box.minY, other.box.minY)
-                    return overlap > min(line.box.height, other.box.height) * 0.5
-                }
-            }) { rows[row].append(line) }
-            else { rows.append([line]) }
-        }
-        return rows.flatMap { $0.sorted { $0.box.minX < $1.box.minX } }
-    }
 }

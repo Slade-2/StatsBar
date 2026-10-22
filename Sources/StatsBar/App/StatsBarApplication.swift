@@ -5,6 +5,7 @@ import HotKey
 @main
 enum StatsBarApplication {
     static func main() {
+        if PinnedTextWorker.runIfRequested() { return }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate

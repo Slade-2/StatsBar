@@ -509,3 +509,15 @@
 - 首次selectAll遗漏NSResponder override导致产品编译错误，补齐后最终clean通过；临时profile helper的try放precondition autoclosure错误改先读取；临时Python转义SyntaxWarning不属于产品Swift且已结束，最终日志0warning。完整证据ignored build/verification/screenshot-round4/VERIFICATION.md。
 - 同open -n .app、预热10秒、2×15秒CPU：main3.599/4.066%（均值3.833%），本分支3.932/4.065%（均值3.999%），短测同量级、均值差0.17百分点，不声称统计严格相等。74个main基线源码/构建文件逐blob匹配b4362dc；main仅能读schema7，复制App仅隔离bundle ID/偏好域并复制同设置（只在隔离域降封套7），避免读取用户8时退默认；结束删除隔离域，原StatsBar.Settings字节SHA不变。
 - 12/13/14三个追加提交停codex/screenshot-annotate，不推送/合并/main变更；最终release App运行供用户测试。原agent.md五行未提交差异逐字保持，仅本任务追加记录独立入提交。
+
+
+## 2026-10-22 钉图修复轮5：提交15（OCR取证与定向重试）
+
+- 先只加OSLog Logger（subsystem com.example.StatsBar/category PinOCR），保留旧识别配置跑真实App两来源；来源由ScreenshotController标记capture/clipboard。常驻记录job UUID、像素/bpc/bpp/row、排队等待、perform耗时/行数、NSError domain/code/localizedDescription与原错误全文、取消和主线程deliver执行/抑制；不记录OCR文字或图片内容。
+- 定位结论为(a)：2026-10-21 23:58:32的真实StatsBar截图直钉job 8FC4BA81（828×420）在0.036313秒抛TextRecognition.CRImageReaderError/code1，原错误e5rt_execution_stream_operation_create_precompiled_compute_operation_with_options call failed/13，之后deliver=true/0行。真实深色聊天原图经Preview复制、实体钉图键的job C4589D12（1384×1248）0.408384秒/30行/deliver=true，另一真实深色图0.155秒/13行且原生右键“拷贝全部文字”启用。没有把纯色392×358返回0行当深色文字失败；也没有将正常交付误判为菜单断链。证据diagnostic-oslog.txt与framework-failure-detail.txt在ignored round5目录。
+- 修复保留默认revision3/accurate/zh-Hans、zh-Hant、en-US/无语言纠错；仅该domain且原错误含e5rt时，新建请求通过supportedComputeStageDevices选择main CPU、关闭preferBackgroundProcessing后重试一次。每次尝试独立autoreleasepool，先释放失败请求临时资源；其他错误及重试失败也永久记日志，UI照旧静默。没有为未命中(b)/(c)/(d)的情况加入反色、轮询或额外并发。初次模型编译确实约14–15秒，之后多图排队约15秒的证据保留，不声称冷启动数秒或已经复现永不返回。
+- CPU旧revision2试验虽然单图成功，却在连续请求出现同一e5rt以及系统“Unexpected attempt to load V2”日志，已废弃，产品没有旧revision2/魔数/弃用调用。单变量backgroundHint A/B两组都成功，不能宣称关闭hint单独就是根因；最终采用同识别器的新CPU请求作为错误恢复。仅在ignored测试副本注入同domain/error以走失败分支，之后对真实原图跑真实Vision得到30行；该注入不属于真实App恢复证据，修复后App实际截图回归另验。
+- 同文件mouseUp仅在正在文字拖选且extent==anchor时清掉单字残留；CmdA以及真正跨字拖选保留。Selection源码harness已验单击文字后CmdC原PNG逐字节一致、多字/反向/跨行/繁體、CmdC/CmdA、归一化高亮、原图复制保存与迟到编码竞争。OCR普通图/空白图/3轮5000px→4096临时输入通过；LifeCycle 56完成+10取消的每块CGDataProvider/文字结果/窗口弱引用全释放，RSS暖机后末三批363MiB稳定（非强制立即回落）。swift build及上述harness最终日志0warning/0error，最终clean与实际签名App/TCC回归留后续步骤。
+- 自动化发键没有触发系统Carbon全局热键，真实App两来源取证由用户实体触发；已提前汇报(a)及日志后才试修。分支保持codex/screenshot-annotate，无推送/合并。原agent.md五行未提交差异单独保留不暂存。
+
+- 提交15补充：识别到达时也刷新当前已创建右键菜单的文字项，菜单由weak引用跟踪，不另持有图片/结果，close取消tracking并清引用。原菜单只在contextMenu创建时计算enabled；读取结束前创建的菜单此前会一直保留disabled状态。源码harness先保留同一份earlyMenu（全字项disabled），等待真实Vision交付后同一对象变enabled，未重建菜单；单击CmdC、跨字拖选等同时通过0warning。原生深色Pin控件样本后台perform曾32.138秒才返回30行，说明冷模型等待仍存在，不能声称全部首张数秒；长期卡住未复现，不将其当作无限队列堵死。

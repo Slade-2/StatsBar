@@ -94,3 +94,13 @@
 
 
 修复轮4最终验证：clean debug/release、打包与严格签名、依赖审计通过0warning。Wheel/OCR/Selection/Lifecycle/Flow源码harness通过；原生拖词CmdC、CmdA/CmdC、1.1倍滚轮高亮、无选择复制原图、无文字菜单禁用均通过。56完成+10取消的原生像素回调/窗口与文字弱引用全部释放，RSS暖机后约351MiB稳定。相同启动、隔离同设置main基线均值3.833%，本分支3.999%，短测同量级；用户设置原始字节哈希未变，隔离偏好域已清理。大图OCR首轮未匹配、复测和连续三轮通过，准确率边界保留记录；真实移窗/拖角/触控板/非激活悬停/跨屏留用户确认。详情ignored build/verification/screenshot-round4/VERIFICATION.md；不推送/合并，分支App运行供测试。
+
+
+## 钉图修复轮5（基线dc647db）
+
+- [x] 提交15：PinOCR常驻日志、真实App两来源取证(a/e5rt)，先汇报再定向新CPU请求重试；单击清选区、识别后刷新已开菜单及源码回归通过，修复后App实测待最终签名包。
+- [ ] 提交16：初始显示宽度基准的缩放角标，滚轮/拖角共同更新，0.8秒淡出。
+- [ ] 提交17：R2-Tools Dev稳定签名、缺身份失败、两次打包及权限保留验证。
+- [ ] clean debug/release/打包0warning、真实深浅图/五图、交互与生命周期/CPU回归。
+
+继续codex/screenshot-annotate，不推送/合并。原agent.md未提交差异原样保留，仅本任务追加记录独立入提交。
