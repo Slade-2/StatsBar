@@ -103,7 +103,7 @@ final class ScreenshotEngine {
         if captureTask == nil { isBusy = false }
     }
 
-    private func capture(rect: CGRect, screen: NSScreen) async throws -> (image: CGImage, rect: CGRect) {
+    func capture(rect: CGRect, screen: NSScreen) async throws -> (image: CGImage, rect: CGRect) {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let geometry = ScreenshotGeometry(selection: rect, screenFrame: screen.frame, scale: screen.backingScaleFactor) else {
             throw CaptureError.displayUnavailable
