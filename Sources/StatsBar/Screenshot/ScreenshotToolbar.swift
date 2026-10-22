@@ -3,7 +3,7 @@ import AppKit
 enum ScreenshotAction { case copy, save, pin, scroll }
 
 @MainActor
-final class ScreenshotToolbar: NSVisualEffectView {
+final class ScreenshotToolbar: ScreenshotMenuView {
     var onAction: ((ScreenshotAction) -> Void)?
     var onCancel: (() -> Void)?
     private let row = NSStackView()
@@ -62,7 +62,7 @@ final class ScreenshotToolbar: NSVisualEffectView {
 
     @discardableResult
     private func addButton(_ symbol: String, help: String, action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: help)!, target: self, action: action)
+        let button = ScreenshotToolbarButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: help)!, target: self, action: action)
         button.isBordered = false
         button.toolTip = help
         button.setAccessibilityLabel(help)

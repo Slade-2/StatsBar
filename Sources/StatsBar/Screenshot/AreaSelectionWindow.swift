@@ -129,6 +129,8 @@ final class AreaSelectionWindow: NSPanel {
     override func close() {
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
+        disableCursorRects()
+        discardCursorRects()
         selectionView?.releaseResources()
         selectionView = nil
         contentView = nil
@@ -246,6 +248,9 @@ final class SelectionOverlayView: NSView {
             let cursor: NSCursor = (handle == .left || handle == .right) ? .resizeLeftRight : .resizeUpDown
             addCursorRect(CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12), cursor: cursor)
         }
+        // The selection cursor must not spill over its floating controls.
+        if !toolbar.isHidden { addCursorRect(toolbar.frame, cursor: .arrow) }
+        if !options.isHidden { addCursorRect(options.frame, cursor: .arrow) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -458,8 +463,10 @@ final class SelectionOverlayView: NSView {
     func refreshAccessories(at point: CGPoint? = nil) {
         if let point { pointer = point }
         shortcutCard.avoid(pointer: pointer, selection: selection)
-        guard let point = pointer, bounds.contains(point), drag == nil, !canvas.isDragging, !isBusy,
-              let frozen else { magnifier.isHidden = true; return }
+        guard let point = pointer, bounds.contains(point),
+              toolbar.isHidden || !toolbar.frame.contains(point),
+              options.isHidden || !options.frame.contains(point),
+              drag == nil, !canvas.isDragging, !isBusy, let frozen else { magnifier.isHidden = true; return }
         let global = CGPoint(x: screenFrame.minX + point.x, y: screenFrame.maxY - point.y)
         guard let pixel = ScreenshotGeometry.pixelPoint(at: global, screenFrame: screenFrame, scale: scale) else {
             magnifier.isHidden = true; return

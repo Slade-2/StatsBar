@@ -9,7 +9,8 @@ final class ScrollCapturePanel {
     private let menu: NSPanel
     private let preview = NSImageView()
     private let resolution = NSTextField(labelWithString: "正在捕获首帧…")
-    private let status = NSTextField(labelWithString: "自动滚动中")
+    private var notifiedAutomaticStop = false
+    private var notifiedLimit = false
     private var outputButtons: [NSButton] = []
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -45,7 +46,7 @@ final class ScrollCapturePanel {
         menu = NSPanel(contentRect: Self.menuFrame(rect: rect, visible: visible),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         menu.title = "长截图菜单"
-        let content = NSVisualEffectView(frame: CGRect(origin: .zero, size: menu.frame.size))
+        let content = ScreenshotMenuView(frame: CGRect(origin: .zero, size: menu.frame.size))
         content.material = .popover; content.state = .active
         content.wantsLayer = true; content.layer?.cornerRadius = 10; content.layer?.masksToBounds = true
         menu.contentView = content
@@ -62,7 +63,7 @@ final class ScrollCapturePanel {
             ("checkmark", "完成并复制", #selector(copyImage)),
             ("xmark", "取消（Esc）", #selector(cancel))
         ] {
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!, target: self, action: action)
+            let button = ScreenshotToolbarButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!, target: self, action: action)
             button.isBordered = false; button.toolTip = label; button.setAccessibilityLabel(label)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 30).isActive = true
@@ -70,18 +71,11 @@ final class ScrollCapturePanel {
             row.addArrangedSubview(button)
             if action != #selector(cancel) { button.isEnabled = false; outputButtons.append(button) }
         }
-        status.font = .systemFont(ofSize: 11)
-        status.lineBreakMode = .byTruncatingTail
-        status.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(status)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
             row.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
             row.topAnchor.constraint(equalTo: content.topAnchor, constant: 7),
-            row.heightAnchor.constraint(equalToConstant: 30),
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
-            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8)
+            row.heightAnchor.constraint(equalToConstant: 30)
         ])
         for window in [border, previewWindow, menu] {
             window.level = .screenSaver
@@ -104,7 +98,7 @@ final class ScrollCapturePanel {
     }
 
     static func menuFrame(rect: CGRect, visible: CGRect) -> CGRect {
-        let size = CGSize(width: min(440, visible.width - 16), height: 68)
+        let size = CGSize(width: min(440, visible.width - 16), height: 44)
         let y: CGFloat
         let x: CGFloat
         if rect.minY - size.height - 8 >= visible.minY {
@@ -128,12 +122,20 @@ final class ScrollCapturePanel {
         }
     }
 
-    func update(_ update: ScrollCaptureSession.Update) {
+    @discardableResult
+    func update(_ update: ScrollCaptureSession.Update) -> String? {
         if let image = update.preview { preview.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height)) }
         resolution.stringValue = update.height > 0 ? "\(update.width) × \(update.height) px" : "正在捕获首帧…"
-        status.stringValue = update.status.message
-        status.toolTip = update.status.message
         for button in outputButtons { button.isEnabled = update.height > 0 }
+        switch update.status {
+        case .limit where !notifiedLimit:
+            notifiedLimit = true
+            return "已达 30000px 上限，可在菜单中结束长截图"
+        case .automaticStopped where !notifiedAutomaticStop:
+            notifiedAutomaticStop = true
+            return "自动滚动已停，可手动滚动继续，或在菜单中结束"
+        default: return nil
+        }
     }
 
     func close() {

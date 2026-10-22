@@ -138,7 +138,7 @@ final class ScreenshotController {
         capture.onUpdate = { [weak self, weak capture] update in
             Task { @MainActor [weak self, weak capture] in
                 guard let self, let capture, self.scrollSession === capture else { return }
-                self.scrollPanel?.update(update)
+                if let notice = self.scrollPanel?.update(update) { self.showHUD(notice, on: screen) }
             }
         }
         capture.onEnd = { [weak self, weak capture] result in
