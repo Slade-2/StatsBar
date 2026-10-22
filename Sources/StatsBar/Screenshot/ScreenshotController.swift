@@ -138,7 +138,7 @@ final class ScreenshotController {
         capture.onUpdate = { [weak self, weak capture] update in
             Task { @MainActor [weak self, weak capture] in
                 guard let self, let capture, self.scrollSession === capture else { return }
-                self.scrollPanel?.update(preview: update.preview, height: update.height, paused: update.status != .automatic)
+                self.scrollPanel?.update(update)
             }
         }
         capture.onEnd = { [weak self, weak capture] result in
@@ -148,28 +148,36 @@ final class ScreenshotController {
                 switch result {
                 case .cancelled: break
                 case .aborted(let message): self.showHUD(message, on: screen)
-                case .completed(let image, _):
-                    let asset = ScreenshotImage(cgImage: image, pointSize: CGSize(width: CGFloat(image.width) / screen.backingScaleFactor,
-                        height: CGFloat(image.height) / screen.backingScaleFactor))
-                    if self.pins.pin(asset, at: geometry.globalRect, on: screen, source: "scroll") {
-
-                    } else {
-                        let directory = self.saveDirectory
-                        self.outputTask = Task { [weak self] in
-                            defer { self?.outputTask = nil }
-                            do {
-                                let url = try await ScreenshotOutput.save(asset, directory: directory)
-                                self?.showHUD("钉图已满，长截图已保存：\(url.lastPathComponent)", on: screen)
-                            } catch { self?.showHUD(error.localizedDescription, on: screen) }
-                        }
-                    }
+                case .completed(let image, let action):
+                    self.deliverScroll(image, action: action, rect: geometry.globalRect, screen: screen)
                 }
             }
         }
-        panel.onFinish = { [weak capture] in capture?.finish(.pin) }
+        panel.onAction = { [weak self, weak capture] action in
+            self?.scrollPanel?.close(); self?.scrollPanel = nil
+            capture?.finish(action)
+        }
         panel.onCancel = { [weak capture] in capture?.cancel() }
         scrollSession = capture; scrollPanel = panel
         panel.show(); capture.start()
+    }
+
+    func deliverScroll(_ image: CGImage, action: ScrollCaptureSession.Action, rect: CGRect, screen: NSScreen) {
+        let asset = ScreenshotImage(cgImage: image, pointSize: CGSize(width: CGFloat(image.width) / screen.backingScaleFactor,
+            height: CGFloat(image.height) / screen.backingScaleFactor))
+        if action == .pin, pins.pin(asset, at: rect, on: screen, source: "scroll") { return }
+        let directory = saveDirectory
+        outputTask = Task { [weak self] in
+            defer { self?.outputTask = nil }
+            do {
+                if action == .copy { try await ScreenshotOutput.copy(asset) }
+                else {
+                    let url = try await ScreenshotOutput.save(asset, directory: directory)
+                    let prefix = action == .pin ? "钉图已满，长截图已保存：" : "长截图已保存："
+                    self?.showHUD(prefix + url.lastPathComponent, on: screen)
+                }
+            } catch { self?.showHUD(error.localizedDescription, on: screen) }
+        }
     }
 
 }
