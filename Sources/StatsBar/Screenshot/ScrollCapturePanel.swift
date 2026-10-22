@@ -7,7 +7,9 @@ final class ScrollCapturePanel {
     private let border: NSPanel
     private let previewWindow: NSPanel
     private let menu: NSPanel
-    private let preview = NSImageView()
+    private let preview = ScrollCapturePreview()
+    private let selection: CGRect
+    private let visible: CGRect
     private let resolution = NSTextField(labelWithString: "正在捕获首帧…")
     private var notifiedAutomaticStop = false
     private var notifiedLimit = false
@@ -16,7 +18,8 @@ final class ScrollCapturePanel {
     private var globalMonitor: Any?
 
     init(rect: CGRect, screen: NSScreen) {
-        let visible = screen.visibleFrame
+        selection = rect
+        visible = screen.visibleFrame
         border = NSPanel(contentRect: rect.insetBy(dx: -2, dy: -2), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         border.title = "长截图选区"
         let outline = NSView(frame: CGRect(origin: .zero, size: border.frame.size))
@@ -30,18 +33,8 @@ final class ScrollCapturePanel {
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         previewWindow.title = "长截图预览"
         previewWindow.ignoresMouseEvents = true
-        let previewContent = NSView(frame: CGRect(origin: .zero, size: previewWindow.frame.size))
-        previewContent.wantsLayer = true
-        previewContent.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        previewContent.layer?.borderWidth = 1
-        previewContent.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        preview.frame = previewContent.bounds.insetBy(dx: 4, dy: 4)
-        preview.autoresizingMask = [.width, .height]
-        preview.imageScaling = .scaleProportionallyUpOrDown
-        preview.imageAlignment = .alignTop
-        preview.setAccessibilityLabel("长截图整张画布预览")
-        previewContent.addSubview(preview)
-        previewWindow.contentView = previewContent
+        preview.setAccessibilityLabel("长截图整张画布预览与当前区域")
+        previewWindow.contentView = preview
 
         menu = NSPanel(contentRect: Self.menuFrame(rect: rect, visible: visible),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -88,13 +81,8 @@ final class ScrollCapturePanel {
     }
 
     static func previewFrame(rect: CGRect, visible: CGRect) -> CGRect {
-        let width: CGFloat = min(160, visible.width)
-        let height = min(rect.height, visible.height)
-        let x: CGFloat
-        if rect.maxX + 8 + width <= visible.maxX { x = rect.maxX + 8 }
-        else if rect.minX - 8 - width >= visible.minX { x = rect.minX - 8 - width }
-        else { x = rect.maxX - width }
-        return ScreenshotWindowLayout.clamped(CGRect(x: x, y: rect.maxY - height, width: width, height: height), to: visible)
+        ScrollPreviewLayout(selection: rect, visible: visible, canvas: rect.size,
+            minY: 0, frameTop: 0, frameHeight: Int(rect.height)).window
     }
 
     static func menuFrame(rect: CGRect, visible: CGRect) -> CGRect {
@@ -124,7 +112,14 @@ final class ScrollCapturePanel {
 
     @discardableResult
     func update(_ update: ScrollCaptureSession.Update) -> String? {
-        if let image = update.preview { preview.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height)) }
+        if let image = update.preview { preview.image = image }
+        if update.width > 0, update.height > 0 {
+            let layout = ScrollPreviewLayout(selection: selection, visible: visible,
+                canvas: CGSize(width: update.width, height: update.height), minY: update.canvasMinY,
+                frameTop: update.frameTop, frameHeight: update.frameHeight)
+            previewWindow.setFrame(layout.window, display: false)
+            preview.layout = layout
+        }
         resolution.stringValue = update.height > 0 ? "\(update.width) × \(update.height) px" : "正在捕获首帧…"
         for button in outputButtons { button.isEnabled = update.height > 0 }
         switch update.status {

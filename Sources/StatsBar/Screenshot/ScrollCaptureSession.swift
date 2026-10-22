@@ -77,20 +77,15 @@ final class ScrollCaptureSession {
     enum End { case completed(CGImage, Action), cancelled, aborted(String) }
     enum Status {
         case automatic, automaticStopped, manual, limit, noOverlap
-        var message: String {
-            switch self {
-            case .automatic: return "自动滚动中"
-            case .automaticStopped: return "自动滚动已停，可手动滚动继续，或在菜单中结束"
-            case .manual: return "手动滚动中（自动已暂停）"
-            case .limit: return "已达 30000 px 上限，可在菜单中结束"
-            case .noOverlap: return "当前位置与已截内容不重叠，滚回已截区域附近可继续"
-            }
-        }
     }
     struct Update {
         let preview: CGImage?
         let width: Int
         let height: Int
+        /// Native-pixel coordinates relative to the canvas top, and its content origin.
+        let frameTop: Int
+        let frameHeight: Int
+        let canvasMinY: Int
         let status: Status
         let offset: Int?
     }
@@ -112,6 +107,7 @@ final class ScrollCaptureSession {
     private var automaticPosts = 0
     private var stationaryFrames = 0
     private var ambiguousFrames = 0
+    private var acceptedFrameHeight = 0
     private struct Drive {
         var started: Double
         var retry: Bool
@@ -149,6 +145,7 @@ final class ScrollCaptureSession {
     private func consume(_ frame: CGImage) {
         let result = stitcher.append(frame)
         if let offset = result.offset {
+            acceptedFrameHeight = frame.height
             ambiguousFrames = 0
             stationaryFrames = offset == 0 ? stationaryFrames + 1 : 0
             if offset < 0 {
@@ -179,7 +176,9 @@ final class ScrollCaptureSession {
         else if manualUpPaused { status = .manual }
         else { status = automaticEnabled ? .automatic : .automaticStopped }
         onUpdate?(Update(preview: result.addedRows > 0 ? stitcher.preview() : nil,
-            width: stitcher.width, height: stitcher.height, status: status, offset: result.offset))
+            width: stitcher.width, height: stitcher.height,
+            frameTop: stitcher.anchorY - stitcher.minY, frameHeight: acceptedFrameHeight, canvasMinY: stitcher.minY,
+            status: status, offset: result.offset))
     }
 
     private func postScroll(retry: Bool) {
