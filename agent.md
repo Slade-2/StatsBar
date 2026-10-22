@@ -521,3 +521,11 @@
 - 自动化发键没有触发系统Carbon全局热键，真实App两来源取证由用户实体触发；已提前汇报(a)及日志后才试修。分支保持codex/screenshot-annotate，无推送/合并。原agent.md五行未提交差异单独保留不暂存。
 
 - 提交15补充：识别到达时也刷新当前已创建右键菜单的文字项，菜单由weak引用跟踪，不另持有图片/结果，close取消tracking并清引用。原菜单只在contextMenu创建时计算enabled；读取结束前创建的菜单此前会一直保留disabled状态。源码harness先保留同一份earlyMenu（全字项disabled），等待真实Vision交付后同一对象变enabled，未重建菜单；单击CmdC、跨字拖选等同时通过0warning。原生深色Pin控件样本后台perform曾32.138秒才返回30行，说明冷模型等待仍存在，不能声称全部首张数秒；长期卡住未复现，不将其当作无限队列堵死。
+
+
+## 2026-10-22 钉图修复轮5：提交16（缩放百分比角标）
+
+- 创建时记录实际钳制后的frame.width作为100%；NSWindow.didResizeNotification统一观察滚轮setFrame与原生拖角，无需修改两条尺寸路径。宽度变化时窗口内左上8pt显示“缩放：NNN%”，深黑70%圆角底/白字，hitTest=nil，作为独立NSView子层而非原图像素；仅移动窗口/改变高度不误报。
+- 每次变化取消前一次delay及进行中的fade，重新显示，末次0.8秒后0.15秒系统淡出；Task弱引用窗口，close取消Task并移除resize observer。没有常驻计时器/轮询，复制保存仍只编码原CGImage。
+- Zoom源码harness通过初始隐藏/100基准、滚轮110%、frame模拟拖角150%、连续变化重置0.8秒、淡出与鼠标穿透、复制PNG逐字节等于原图；原生CUA悬停滚一档，窗口截图1384→1522px，角标显示110%，取证native-zoom.png。自动化真实拖角此前已确认接口不可靠，本轮不冒称物理拖角通过，Notification尺寸路径已验证。
+- 初次测试忘清剪贴板导致读到旧PNG断言失败，修测试先clear并等待新数据后通过；测试weak变量未改动警告补清引用消除。产品无对应问题，Zoom/UI/Selection最终构建日志0warning。仅钉图装饰层改动，截图/标注/设置不变；最终clean与signed App回归在提交17统一执行。

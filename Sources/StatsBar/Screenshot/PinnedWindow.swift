@@ -63,6 +63,11 @@ final class PinnedWindow: NSPanel {
     private var lastScrollTime: TimeInterval?
     private var wheelCenter: CGPoint?
     private var lastWheelFrame: CGRect?
+    private let zoomBadge = PinnedZoomBadge()
+    private var initialWidth: CGFloat = 0
+    private var lastDisplayWidth: CGFloat = 0
+    private var resizeObserver: NSObjectProtocol?
+    private var hideZoomTask: Task<Void, Never>?
 
     init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, source: String = "unspecified", saveDirectory: @escaping () -> String = { "~/Pictures" }) {
         self.saveDirectory = saveDirectory
@@ -92,6 +97,13 @@ final class PinnedWindow: NSPanel {
         imageView.setAccessibilityLabel("钉图")
         imageView.setAccessibilityHelp("文字可拖选，⌘C复制选区、⌘A全选文字；空白处拖动移动，滚轮或拖角缩放，右键更多操作。")
         contentView = imageView
+        initialWidth = frame.width
+        lastDisplayWidth = frame.width
+        zoomBadge.alphaValue = 0
+        imageView.addSubview(zoomBadge)
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showZoomIfChanged() }
+        }
         recognition = PinnedTextRecognition(image: image.cgImage, sourceName: source) { [weak self] content in
             guard let self, self.imageView.image != nil else { return }
             self.imageView.recognizedText = content
@@ -154,6 +166,28 @@ final class PinnedWindow: NSPanel {
         // alignment cannot accumulate half-point drift on every event.
         wheelCenter = CGPoint(x: next.midX, y: next.midY)
         lastWheelFrame = frame
+    }
+
+    private func showZoomIfChanged() {
+        guard initialWidth > 0, imageView.image != nil, frame.width != lastDisplayWidth else { return }
+        lastDisplayWidth = frame.width
+        zoomBadge.setPercentage(Int((frame.width / initialWidth * 100).rounded()))
+        // Reset an in-flight fade as well as its delay during continuous resize.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            zoomBadge.animator().alphaValue = 1
+        }
+        hideZoomTask?.cancel()
+        hideZoomTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.15
+                self.zoomBadge.animator().alphaValue = 0
+            }, completionHandler: nil)
+            self.hideZoomTask = nil
+        }
     }
 
     @objc func copy(_ sender: Any?) {
@@ -239,6 +273,9 @@ final class PinnedWindow: NSPanel {
     }
 
     override func close() {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+        hideZoomTask?.cancel(); hideZoomTask = nil
         activeTextMenu?.cancelTracking(); activeTextMenu = nil
         recognition?.cancel(); recognition = nil
         imageView.recognizedText = nil
@@ -396,5 +433,30 @@ private final class DraggablePinnedImageView: NSView {
             NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35).setFill()
             highlight.fill()
         }
+    }
+}
+
+/// Window decoration only; image export always uses the unchanged backing CGImage.
+@MainActor
+private final class PinnedZoomBadge: NSView {
+    private var text = ""
+    private let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+        .foregroundColor: NSColor.white
+    ]
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setPercentage(_ percentage: Int) {
+        text = "缩放：\(percentage)%"
+        let size = (text as NSString).size(withAttributes: attributes)
+        frame = CGRect(x: 8, y: 8, width: ceil(size.width) + 14, height: ceil(size.height) + 10)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.7).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        (text as NSString).draw(at: CGPoint(x: 7, y: 5), withAttributes: attributes)
     }
 }
