@@ -69,135 +69,138 @@ struct ScrollCaptureTarget {
 
 }
 
-/// All transitions, matching and strip ownership are confined to this utility
-/// queue. Capture is asynchronous; completion returns to the queue, so user
-/// cancellation remains responsive even while ScreenCaptureKit is in flight.
+/// One continuous capture at a time; all matching, canvas ownership and drive
+/// decisions run on the utility queue. Only explicit user actions deliver an
+/// image. A stationary page, ambiguity or the height cap never ends a session.
 final class ScrollCaptureSession {
-    enum End { case completed(CGImage, String?), cancelled, aborted(String) }
+    enum Action { case save, pin, copy }
+    enum End { case completed(CGImage, Action), cancelled, aborted(String) }
+    enum Status {
+        case automatic, automaticStopped, manual, limit, noOverlap
+        var message: String {
+            switch self {
+            case .automatic: return "自动滚动中"
+            case .automaticStopped: return "自动滚动已停，可手动滚动继续，或在菜单中结束"
+            case .manual: return "手动滚动中（自动已暂停）"
+            case .limit: return "已达 30000 px 上限，可在菜单中结束"
+            case .noOverlap: return "当前位置与已截内容不重叠，滚回已截区域附近可继续"
+            }
+        }
+    }
+    struct Update {
+        let preview: CGImage?
+        let width: Int
+        let height: Int
+        let status: Status
+        let offset: Int?
+    }
     struct Environment {
         var capture: (@escaping (CGImage?) -> Void) -> Void
         var targetIsValid: () -> Bool
         var scroll: () -> Bool
-        var probeInterval: Double = 0.1
-        var settleTimeout: Double = 2
+        var frameInterval: Double = 0.15
+        var scrollResponseTimeout: Double = 2
     }
-    var onUpdate: ((CGImage?, Int, Bool) -> Void)?
+    var onUpdate: ((Update) -> Void)?
     var onEnd: ((End) -> Void)?
     private let queue = DispatchQueue(label: "StatsBar.scroll-capture", qos: .utility)
     private let environment: Environment
     private let stitcher = ScrollStitcher()
-    private enum State { case ready, capturing, settling, paused, ended }
-    private var state = State.ready
-    private var iteration = 0
-    private var retried = false
-    private var probe: ScrollGrayFrame?
-    private var settleStart = 0.0
-    private var identicalProbes = 0
+    private var ended = false
+    private var automaticEnabled = true
+    private var manualUpPaused = false
+    private var automaticPosts = 0
+    private var stationaryFrames = 0
+    private var ambiguousFrames = 0
+    private struct Drive {
+        var started: Double
+        var retry: Bool
+        var moved = false
+    }
+    private var drive: Drive?
 
     init(environment: Environment) { self.environment = environment }
-    func start() { queue.async { self.captureFormal() } }
-    func finish() { queue.async { self.complete() } }
+    func start() { queue.async { self.captureNext() } }
+    func finish(_ action: Action) { queue.async { self.complete(action) } }
     func cancel() { queue.async { self.end(.cancelled) } }
 
     private func validate() -> Bool {
-        guard state != .ended else { return false }
+        guard !ended else { return false }
         guard environment.targetIsValid() else {
             end(.aborted("目标窗口已关闭、移动或改变大小，长截图已中止")); return false
         }
         return true
     }
 
-    private func capture(_ consume: @escaping (CGImage) -> Void) {
+    private func captureNext() {
         guard validate() else { return }
         environment.capture { [weak self] image in
             guard let self else { return }
-            self.queue.async {
+            self.queue.async { [self] in
                 guard self.validate() else { return }
                 guard let image else { self.end(.aborted("长截图捕获失败，请重试")); return }
-                autoreleasepool { consume(image) }
+                autoreleasepool { self.consume(image) }
+                guard !self.ended else { return }
+                self.queue.asyncAfter(deadline: .now() + self.environment.frameInterval) { [weak self] in self?.captureNext() }
             }
         }
-    }
-
-    private func captureFormal() {
-        guard state != .ended else { return }
-        state = .capturing
-        capture { [weak self] frame in self?.consume(frame) }
     }
 
     private func consume(_ frame: CGImage) {
-        switch stitcher.append(frame) {
-        case .ambiguous:
-            if !retried { retried = true; beginSettling() }
-            else { pause() }
-            return
-        case .bottom: complete(); return
-        case .limit: complete(message: "长截图已达 30000 px 上限"); return
-        case .appended:
-            retried = false
-            onUpdate?(stitcher.preview(), stitcher.height, false)
-        }
-        iteration += 1
-        guard iteration < 200, validate() else {
-            if state != .ended { pause() }
-            return
-        }
-        guard environment.scroll() else { pause(); return }
-        beginSettling()
-    }
-
-    private func beginSettling() {
-        state = .settling
-        probe = nil; identicalProbes = 0
-        settleStart = ProcessInfo.processInfo.systemUptime
-        scheduleProbe()
-    }
-
-    private func scheduleProbe() {
-        queue.asyncAfter(deadline: .now() + environment.probeInterval) { [weak self] in
-            guard let self, self.state == .settling else { return }
-            self.capture { [weak self] frame in
-                guard let self, self.state == .settling else { return }
-                let current = ScrollGrayFrame(frame)
-                if let current, let previous = self.probe, current.isIdentical(to: previous) { self.identicalProbes += 1 }
-                else { self.identicalProbes = 0 }
-                self.probe = current
-                if self.identicalProbes >= 1 || ProcessInfo.processInfo.systemUptime - self.settleStart >= self.environment.settleTimeout {
-                    self.probe = nil
-                    self.captureFormal()
-                } else { self.scheduleProbe() }
+        let result = stitcher.append(frame)
+        if let offset = result.offset {
+            ambiguousFrames = 0
+            stationaryFrames = offset == 0 ? stationaryFrames + 1 : 0
+            if offset < 0 {
+                manualUpPaused = true; automaticEnabled = false; drive = nil
+            } else if offset > 0 { drive?.moved = true }
+            if result.atLimit { automaticEnabled = false; drive = nil }
+            if automaticEnabled {
+                if let pending = drive {
+                    if pending.moved && stationaryFrames >= 2 {
+                        drive = nil; postScroll(retry: false)
+                    } else if !pending.moved, stationaryFrames >= 2,
+                              ProcessInfo.processInfo.systemUptime - pending.started >= environment.scrollResponseTimeout {
+                        if pending.retry { stopAutomatic() }
+                        else { postScroll(retry: true) }
+                    }
+                } else if result.addedRows > 0 || stationaryFrames >= 2 { postScroll(retry: false) }
             }
+        } else {
+            stationaryFrames = 0
+            ambiguousFrames += 1
+            // Hold the automatic driver while position is unknown. Reliable
+            // recovery can resume it unless an upward motion paused it.
+            if ambiguousFrames >= 3 { drive = nil }
         }
+        let status: Status
+        if stitcher.isAtLimit { status = .limit }
+        else if ambiguousFrames >= 3 { status = .noOverlap }
+        else if manualUpPaused { status = .manual }
+        else { status = automaticEnabled ? .automatic : .automaticStopped }
+        onUpdate?(Update(preview: result.addedRows > 0 ? stitcher.preview() : nil,
+            width: stitcher.width, height: stitcher.height, status: status, offset: result.offset))
     }
 
-    private func pause() {
-        state = .paused; probe = nil
-        onUpdate?(stitcher.preview(), stitcher.height, true)
-        // Keep checking the anchor while the user chooses finish/cancel.
-        queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, self.state == .paused, self.validate() else { return }
-            self.monitorPausedTarget()
-        }
+    private func postScroll(retry: Bool) {
+        guard automaticPosts < 200, validate(), environment.scroll() else { stopAutomatic(); return }
+        automaticPosts += 1
+        drive = Drive(started: ProcessInfo.processInfo.systemUptime, retry: retry)
     }
 
-    private func monitorPausedTarget() {
-        queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, self.state == .paused, self.validate() else { return }
-            self.monitorPausedTarget()
-        }
-    }
+    private func stopAutomatic() { automaticEnabled = false; drive = nil }
 
-    private func complete(message: String? = nil) {
+    private func complete(_ action: Action) {
         guard validate() else { return }
         guard stitcher.height > 0 else { end(.cancelled); return }
-        if let image = stitcher.finish() { end(.completed(image, message)) }
+        if let image = stitcher.finish() { end(.completed(image, action)) }
         else { end(.aborted("无法合成长截图，请重试")) }
     }
 
     private func end(_ result: End) {
-        guard state != .ended else { return }
-        state = .ended
-        stitcher.clear(); probe = nil
+        guard !ended else { return }
+        ended = true
+        stitcher.clear(); drive = nil
         let callback = onEnd
         onEnd = nil; onUpdate = nil
         callback?(result)

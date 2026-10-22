@@ -77,7 +77,7 @@ final class ScrollCapturePanel {
     }
 
     func update(preview image: CGImage?, height: Int, paused: Bool) {
-        preview.image = image.map { NSImage(cgImage: $0, size: CGSize(width: $0.width, height: $0.height)) }
+        if let image { preview.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height)) }
         heightLabel.stringValue = String(format: "%.0f pt · %d px", CGFloat(height) / scale, height)
         status.stringValue = paused ? "无法自动继续滚动，可完成或取消" : "正在向下滚动"
         finishButton.isEnabled = height > 0

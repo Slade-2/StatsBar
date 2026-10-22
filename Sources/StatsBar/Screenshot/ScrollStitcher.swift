@@ -30,31 +30,36 @@ struct ScrollGrayFrame {
         width == other.width && height == other.height && pixels == other.pixels
     }
 
-    /// A band near the bottom avoids stationary top chrome. Its corresponding
-    /// location in the next frame moves upward; only the new bottom rows append.
-    func downwardOffset(to next: Self) -> Int? {
+    /// Compare both directions in one candidate pool. A downward scroll uses
+    /// the old bottom band; an upward scroll uses the old top band. Zero is
+    /// accepted only for an identical frame, never from stationary chrome.
+    func signedOffset(to next: Self) -> Int? {
         guard width == next.width, height == next.height, height >= 32 else { return nil }
         if isIdentical(to: next) { return 0 }
         let length = max(8, height / 12)
-        let start = height - length - max(2, height / 40)
+        let gap = max(2, height / 40)
+        let bottom = height - length - gap
         let rowStep = max(1, length / 24)
         let margin = width / 12
         var best = Double.infinity, second = Double.infinity
         var offset = 0
-        for shift in 0...start {
-            var sum = 0, count = 0
-            for row in stride(from: 0, to: length, by: rowStep) {
-                for x in margin..<(width - margin) {
-                    sum += abs(Int(pixels[(start + row) * width + x]) - Int(next.pixels[(start + row - shift) * width + x]))
-                    count += 1
+        for direction in [-1, 1] {
+            let start = direction > 0 ? bottom : gap
+            for distance in 1...bottom {
+                let shift = direction * distance
+                var sum = 0, count = 0
+                for row in stride(from: 0, to: length, by: rowStep) {
+                    for x in margin..<(width - margin) {
+                        sum += abs(Int(pixels[(start + row) * width + x]) - Int(next.pixels[(start + row - shift) * width + x]))
+                        count += 1
+                    }
                 }
+                let error = Double(sum) / Double(count)
+                if error < best { second = best; best = error; offset = shift }
+                else if error < second { second = error }
             }
-            let error = Double(sum) / Double(count)
-            if error < best { second = best; best = error; offset = shift }
-            else if error < second { second = error }
         }
-        // A stationary band alone is not evidence that the whole page stopped.
-        guard offset > 0, best < 8, best < 0.7 * second else { return nil }
+        guard best < 8, best < 0.7 * second else { return nil }
         return offset
     }
 }
@@ -63,38 +68,80 @@ struct ScrollGrayFrame {
 /// CGImage.cropping alone may retain the entire captured frame's backing store.
 final class ScrollStitcher {
     static let heightLimit = 30_000
-    private(set) var strips: [CGImage] = []
-    private(set) var height = 0
+    struct Strip {
+        let y: Int
+        let image: CGImage
+    }
+    struct AppendResult: Equatable {
+        let offset: Int?
+        let addedRows: Int
+        let atLimit: Bool
+        static let ambiguous = Self(offset: nil, addedRows: 0, atLimit: false)
+    }
+    private(set) var strips: [Strip] = []
+    private(set) var minY = 0
+    private(set) var maxY = 0
+    private(set) var anchorY = 0
     private(set) var width = 0
+    var height: Int { maxY - minY }
+    var isAtLimit: Bool { height == Self.heightLimit }
     private var previous: ScrollGrayFrame?
-
-    enum AppendResult: Equatable { case appended, bottom, ambiguous, limit }
+    // Sparse grayscale keyframes let a far jump recover anywhere in covered
+    // content. Spacing bounds storage to about 3 × 96 × canvas height bytes;
+    // no full-resolution frame or repeatedly composed canvas is retained.
+    private var anchors: [(y: Int, gray: ScrollGrayFrame)] = []
 
     func append(_ frame: CGImage) -> AppendResult {
         guard let gray = ScrollGrayFrame(frame) else { return .ambiguous }
-        let rows: Int
+        let nextY: Int
         if let previous {
-            guard frame.width == width, let offset = previous.downwardOffset(to: gray) else { return .ambiguous }
-            if offset == 0 { return .bottom }
-            rows = offset
-        } else { width = frame.width; rows = frame.height }
-        let count = min(rows, Self.heightLimit - height)
-        // At the cap keep the earliest new rows, not the last rows of the frame.
-        let cropY = previous == nil ? 0 : frame.height - rows
-        guard count > 0,
-              let crop = frame.cropping(to: CGRect(x: 0, y: cropY, width: width, height: count)),
-              let strip = Self.bitmap(width: width, height: count, draw: { context in
-                  context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: count))
-              }) else { return .ambiguous }
-        strips.append(strip)
-        height += count
+            guard frame.width == width, frame.height == previous.height else { return .ambiguous }
+            if let offset = previous.signedOffset(to: gray) { nextY = anchorY + offset }
+            else {
+                var positions = Set<Int>()
+                for anchor in anchors where anchor.y != anchorY {
+                    if let offset = anchor.gray.signedOffset(to: gray) { positions.insert(anchor.y + offset) }
+                }
+                guard positions.count == 1, let recovered = positions.first else { return .ambiguous }
+                nextY = recovered
+            }
+        } else { nextY = 0 }
+        let offset = previous == nil ? 0 : nextY - anchorY
+        let available = Self.heightLimit - height
+        let stripY: Int
+        let count: Int
+        if previous == nil {
+            stripY = 0; count = min(frame.height, available)
+        } else if nextY < minY {
+            count = min(minY - nextY, available)
+            stripY = minY - count
+        } else {
+            stripY = maxY
+            count = min(max(0, nextY + frame.height - maxY), available)
+        }
+        if count > 0 {
+            guard let crop = frame.cropping(to: CGRect(x: 0, y: stripY - nextY, width: frame.width, height: count)),
+                  let strip = Self.bitmap(width: frame.width, height: count, draw: { context in
+                      context.draw(crop, in: CGRect(x: 0, y: 0, width: frame.width, height: count))
+                  }) else { return .ambiguous }
+            strips.append(Strip(y: stripY, image: strip))
+            strips.sort { $0.y < $1.y }
+            minY = min(minY, stripY)
+            maxY = max(maxY, stripY + count)
+        }
+        width = frame.width
+        anchorY = nextY
         previous = gray
-        return height == Self.heightLimit ? .limit : .appended
+        if nextY >= minY, nextY + frame.height <= maxY,
+           anchors.allSatisfy({ abs($0.y - nextY) >= max(1, frame.height / 3) }) {
+            anchors.append((nextY, gray))
+        }
+        return AppendResult(offset: offset, addedRows: count, atLimit: isAtLimit)
     }
 
     func preview() -> CGImage? {
         guard width > 0, height > 0 else { return nil }
-        let scale = min(240 / CGFloat(width), 480 / CGFloat(height), 1)
+        let scale = min(320 / CGFloat(width), 2048 / CGFloat(height), 1)
         return render(width: max(1, Int(CGFloat(width) * scale)), height: max(1, Int(CGFloat(height) * scale)))
     }
 
@@ -103,18 +150,19 @@ final class ScrollStitcher {
         return render(width: width, height: height)
     }
 
-    func clear() { strips.removeAll(); previous = nil; width = 0; height = 0 }
+    func clear() {
+        strips.removeAll(); previous = nil; anchors.removeAll()
+        width = 0; minY = 0; maxY = 0; anchorY = 0
+    }
 
     private func render(width outputWidth: Int, height outputHeight: Int) -> CGImage? {
         guard height > 0 else { return nil }
         return Self.bitmap(width: outputWidth, height: outputHeight) { context in
             let scaleX = CGFloat(outputWidth) / CGFloat(width)
             let scaleY = CGFloat(outputHeight) / CGFloat(height)
-            var top = 0
             for strip in strips {
-                top += strip.height
-                context.draw(strip, in: CGRect(x: 0, y: CGFloat(height - top) * scaleY,
-                    width: CGFloat(strip.width) * scaleX, height: CGFloat(strip.height) * scaleY))
+                context.draw(strip.image, in: CGRect(x: 0, y: CGFloat(maxY - strip.y - strip.image.height) * scaleY,
+                    width: CGFloat(strip.image.width) * scaleX, height: CGFloat(strip.image.height) * scaleY))
             }
         }
     }

@@ -135,10 +135,10 @@ final class ScreenshotController {
         }, targetIsValid: { target.isUnchanged() }, scroll: {
             target.scroll(pixels: max(1, Int(geometry.pixelRect.height * 0.75)), scale: screen.backingScaleFactor)
         }))
-        capture.onUpdate = { [weak self, weak capture] preview, height, paused in
+        capture.onUpdate = { [weak self, weak capture] update in
             Task { @MainActor [weak self, weak capture] in
                 guard let self, let capture, self.scrollSession === capture else { return }
-                self.scrollPanel?.update(preview: preview, height: height, paused: paused)
+                self.scrollPanel?.update(preview: update.preview, height: update.height, paused: update.status != .automatic)
             }
         }
         capture.onEnd = { [weak self, weak capture] result in
@@ -148,25 +148,25 @@ final class ScreenshotController {
                 switch result {
                 case .cancelled: break
                 case .aborted(let message): self.showHUD(message, on: screen)
-                case .completed(let image, let message):
+                case .completed(let image, _):
                     let asset = ScreenshotImage(cgImage: image, pointSize: CGSize(width: CGFloat(image.width) / screen.backingScaleFactor,
                         height: CGFloat(image.height) / screen.backingScaleFactor))
                     if self.pins.pin(asset, at: geometry.globalRect, on: screen, source: "scroll") {
-                        if let message { self.showHUD(message, on: screen) }
+
                     } else {
                         let directory = self.saveDirectory
                         self.outputTask = Task { [weak self] in
                             defer { self?.outputTask = nil }
                             do {
                                 let url = try await ScreenshotOutput.save(asset, directory: directory)
-                                self?.showHUD((message.map { $0 + "；" } ?? "") + "钉图已满，长截图已保存：\(url.lastPathComponent)", on: screen)
+                                self?.showHUD("钉图已满，长截图已保存：\(url.lastPathComponent)", on: screen)
                             } catch { self?.showHUD(error.localizedDescription, on: screen) }
                         }
                     }
                 }
             }
         }
-        panel.onFinish = { [weak capture] in capture?.finish() }
+        panel.onFinish = { [weak capture] in capture?.finish(.pin) }
         panel.onCancel = { [weak capture] in capture?.cancel() }
         scrollSession = capture; scrollPanel = panel
         panel.show(); capture.start()
