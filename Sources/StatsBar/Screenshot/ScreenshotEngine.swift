@@ -103,7 +103,7 @@ final class ScreenshotEngine {
         if captureTask == nil { isBusy = false }
     }
 
-    func capture(rect: CGRect, screen: NSScreen) async throws -> (image: CGImage, rect: CGRect) {
+    func capture(rect: CGRect, screen: NSScreen, excludingAllOwnWindows: Bool = false) async throws -> (image: CGImage, rect: CGRect) {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let geometry = ScreenshotGeometry(selection: rect, screenFrame: screen.frame, scale: screen.backingScaleFactor) else {
             throw CaptureError.displayUnavailable
@@ -115,10 +115,11 @@ final class ScreenshotEngine {
         }
         // Accessories are subviews of the capture panel. Explicitly exclude
         // every own overlay/HUD/color panel as well as capturing before show;
-        // ordinary StatsBar windows and existing floating pins remain visible.
+        // static captures retain ordinary windows/pins; live scroll captures
+        // exclude every own window, including pins overlapping the selection.
         let overlays = content.windows.filter {
             $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
-                && $0.windowLayer >= NSWindow.Level.statusBar.rawValue
+                && (excludingAllOwnWindows || $0.windowLayer >= NSWindow.Level.statusBar.rawValue)
         }
         let filter = SCContentFilter(display: display, excludingWindows: overlays)
         let config = SCStreamConfiguration()

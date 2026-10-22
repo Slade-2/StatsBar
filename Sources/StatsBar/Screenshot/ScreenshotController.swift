@@ -129,7 +129,7 @@ final class ScreenshotController {
         let capture = ScrollCaptureSession(environment: .init(capture: { [weak self] reply in
             Task { @MainActor [weak self] in
                 guard let self else { reply(nil); return }
-                let result = try? await self.engine.capture(rect: geometry.globalRect, screen: screen)
+                let result = try? await self.engine.capture(rect: geometry.globalRect, screen: screen, excludingAllOwnWindows: true)
                 reply(result?.image)
             }
         }, targetIsValid: { target.isUnchanged() }, scroll: {
