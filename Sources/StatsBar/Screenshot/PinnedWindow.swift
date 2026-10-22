@@ -54,6 +54,7 @@ final class PinnedWindow: NSPanel {
     var onClose: (() -> Void)?
     private let imageView: DraggablePinnedImageView
     private var outputTask: Task<Void, Never>?
+    private var recognition: PinnedTextRecognition?
     private let saveDirectory: () -> String
     private var hud: ScreenshotHUD?
     private var wheel = ScreenshotScrollSteps()
@@ -88,6 +89,11 @@ final class PinnedWindow: NSPanel {
         imageView.setAccessibilityLabel("钉图")
         imageView.setAccessibilityHelp("拖动移动；滚轮或拖动边角等比缩放；右键复制、保存或关闭。")
         contentView = imageView
+        recognition = PinnedTextRecognition(image: image.cgImage) { [weak self] content in
+            guard let self, self.imageView.image != nil else { return }
+            self.imageView.recognizedText = content
+            self.recognition = nil
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -130,17 +136,30 @@ final class PinnedWindow: NSPanel {
     @objc func copy(_ sender: Any?) { copyImage() }
 
     override func rightMouseDown(with event: NSEvent) {
+        NSMenu.popUpContextMenu(contextMenu(), with: event, for: imageView)
+    }
+
+    private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        for (title, selector) in [
-            ("复制", #selector(copyImage)),
-            ("保存", #selector(saveImage)),
-            ("关闭", #selector(closePin))
+        menu.autoenablesItems = false
+        for (title, selector, enabled) in [
+            ("复制图片", #selector(copyImage), imageView.image != nil),
+            ("拷贝全部文字", #selector(copyAllText), imageView.recognizedText?.lines.isEmpty == false),
+            ("保存", #selector(saveImage), imageView.image != nil),
+            ("关闭", #selector(closePin), true)
         ] {
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             item.target = self
+            item.isEnabled = enabled
             menu.addItem(item)
         }
-        NSMenu.popUpContextMenu(menu, with: event, for: imageView)
+        return menu
+    }
+
+    @objc private func copyAllText() {
+        guard let text = imageView.recognizedText?.allText, !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc private func copyImage() { export(save: false) }
@@ -172,6 +191,8 @@ final class PinnedWindow: NSPanel {
     }
 
     override func close() {
+        recognition?.cancel(); recognition = nil
+        imageView.recognizedText = nil
         outputTask?.cancel()
         outputTask = nil
         hud?.close(); hud = nil
@@ -207,6 +228,7 @@ enum PinnedWindowGeometry {
 @MainActor
 private final class DraggablePinnedImageView: NSView {
     var image: ScreenshotImage?
+    var recognizedText: PinnedTextContent?
 
     init(image: ScreenshotImage, size: CGSize) {
         self.image = image

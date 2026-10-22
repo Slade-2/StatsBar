@@ -484,3 +484,12 @@
 - 按当前显示器visibleFrame与原aspect计算100pt最小宽/屏幕最大尺寸，中心锚点后钳位置；考虑content/frame差和screen backing像素对齐。AppKit会把440.00000000000006向上变441、origin半pt也取整；像素对齐并在一段滚动内携带未取整中心，避免逐事件累积漂移，边缘钳制/外部拖角尺寸变化后更新锚点。
 - swift build、WheelChecks实际源码harness通过0warning：非key面板的view→panel路径不激活、1.1及倒数、中心误差≤半pt、精细2delta×5一步/静默重置、单事件大delta仅一步、100pt与最大边界、负坐标/极长竖图、模拟拖角后的下一滚轮用新尺寸。实体滚轮/触控板仍待用户（原生自动化接口此前不支持）。
 - 初次边界探针对浮点CGRect.contains严格比较失败，容差0.001后覆盖不足1e-12边界误差；随后真实NSPanel探针暴露上述441pt向上取整与初始1pt差，已按根因修复，未放宽1.1尺寸断言。原生NSPanel位置最多半pt对齐误差写入断言，非声称亚像素窗口可定位。
+
+
+## 2026-10-21 钉图修复轮4：提交13（本地Vision与全部文字）
+
+- 每张Pin初始化后utility串行队列一次VNRecognizeTextRequest（accurate、zh-Hans/zh-Hant/en-US、usesLanguageCorrection=false、preferBackgroundProcessing=true），不阻塞orderFront。串行限制十张图并发峰值；>4096px只在worker栈临时缩图识别，窗口显示继续共享原CGImage。
+- 只保存每行最佳候选字符串、逐Character的boundingBox(for:)归一化框；缺失/空框用行框按字符数比例切分。按视觉行分组后从上到下/左到右排序，避免模糊Y比较器非传递。结果不持有VNObservation、CGImage或识别副本。
+- NSLock保护job的source/request/取消标记和completion，弱引用排队；close清source/callback并cancel当前VNRequest，迟到回调无作用；运行中框架用图在cancel返回后随autoreleasepool清理。窗口清recognizedText，与原图片生命周期一致；失败/无文字静默降级，无角标、转圈、弹窗或轮询。菜单复制改“复制图片”，加“拷贝全部文字”，autoenablesItems=false保证无结果真正禁用。
+- swift build与OCRChecks实际源码harness通过0warning：真实Vision输出三行“StatsBar OCR 12345”/“let count = 42; code_AB9”/“中文测试 繁體文字”逐字等于测试图；顺序、每字符数/归一化非空框、菜单/纯文本剪贴板正确。orderFront立即可见且OCR未回调；纯白图无文字禁用；5000×2000只生成临时4096×1638输入；关闭后ScreenshotImage弱引用和已识别结果弱引用均释放，保留旧view不留图片，取消的job不交付。
+- Vision在本机实际提供拉丁字逐字框；空格存在缺框且比例fallback与字框重叠，这是第14步命中时要优先真实字框的依据。测试图及完整框日志在ignored build/verification/screenshot-round4；本提交没有改截图/标注会话或依赖，无编译/运行错误。
