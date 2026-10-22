@@ -54,6 +54,7 @@ final class PinnedWindow: NSPanel {
     var onClose: (() -> Void)?
     private let imageView: DraggablePinnedImageView
     private var outputTask: Task<Void, Never>?
+    private var outputIsImageCopy = false
     private var recognition: PinnedTextRecognition?
     private let saveDirectory: () -> String
     private var hud: ScreenshotHUD?
@@ -81,13 +82,14 @@ final class PinnedWindow: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hasShadow = true
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
         isReleasedWhenClosed = false
         animationBehavior = .none
         aspectRatio = image.pointSize
         contentMinSize = CGSize(width: min(40, size.width), height: min(40, size.height))
         imageView.autoresizingMask = [.width, .height]
         imageView.setAccessibilityLabel("钉图")
-        imageView.setAccessibilityHelp("拖动移动；滚轮或拖动边角等比缩放；右键复制、保存或关闭。")
+        imageView.setAccessibilityHelp("文字可拖选，⌘C复制选区、⌘A全选文字；空白处拖动移动，滚轮或拖角缩放，右键更多操作。")
         contentView = imageView
         recognition = PinnedTextRecognition(image: image.cgImage) { [weak self] content in
             guard let self, self.imageView.image != nil else { return }
@@ -101,7 +103,26 @@ final class PinnedWindow: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { close() }
 
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleTextShortcut(event) { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handleTextShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    private func handleTextShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c": copy(nil); return true
+        case "a": selectAll(nil); return true
+        default: return false
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if handleTextShortcut(event) { return }
         if HotkeyConfig.isCancelKey(event.keyCode) { close(); return }
         super.keyDown(with: event)
     }
@@ -133,7 +154,12 @@ final class PinnedWindow: NSPanel {
         lastWheelFrame = frame
     }
 
-    @objc func copy(_ sender: Any?) { copyImage() }
+    @objc func copy(_ sender: Any?) {
+        if imageView.selectedText != nil { copySelectedText() }
+        else { copyImage() }
+    }
+
+    override func selectAll(_ sender: Any?) { imageView.selectAllText() }
 
     override func rightMouseDown(with event: NSEvent) {
         NSMenu.popUpContextMenu(contextMenu(), with: event, for: imageView)
@@ -144,6 +170,7 @@ final class PinnedWindow: NSPanel {
         menu.autoenablesItems = false
         for (title, selector, enabled) in [
             ("复制图片", #selector(copyImage), imageView.image != nil),
+            ("拷所选文字", #selector(copySelectedText), imageView.selectedText != nil),
             ("拷贝全部文字", #selector(copyAllText), imageView.recognizedText?.lines.isEmpty == false),
             ("保存", #selector(saveImage), imageView.image != nil),
             ("关闭", #selector(closePin), true)
@@ -156,8 +183,20 @@ final class PinnedWindow: NSPanel {
         return menu
     }
 
+    @objc private func copySelectedText() {
+        guard let text = imageView.selectedText else { return }
+        copyText(text)
+    }
+
     @objc private func copyAllText() {
         guard let text = imageView.recognizedText?.allText, !text.isEmpty else { return }
+        copyText(text)
+    }
+
+    private func copyText(_ text: String) {
+        // A previous large PNG encode must not overwrite a newer text copy.
+        // Keep the task gate until its defer completes; saves stay independent.
+        if outputIsImageCopy { outputTask?.cancel() }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
@@ -169,8 +208,9 @@ final class PinnedWindow: NSPanel {
     private func export(save: Bool) {
         guard outputTask == nil, let image = imageView.image else { return }
         let directory = saveDirectory()
+        outputIsImageCopy = !save
         outputTask = Task { [weak self] in
-            defer { self?.outputTask = nil }
+            defer { self?.outputTask = nil; self?.outputIsImageCopy = false }
             do {
                 if save {
                     let url = try await ScreenshotOutput.save(image, directory: directory)
@@ -223,12 +263,25 @@ enum PinnedWindowGeometry {
     }
 }
 
-/// Like Shotnix's NSImageView subclass, drags pass to the window. Drawing uses
-/// the original CGImage directly; resizing only changes this view's bounds.
+/// Image-only areas retain Shotnix's window dragging. Text hit testing and
+/// highlighting map normalized boxes into the current bounds on every use.
 @MainActor
 private final class DraggablePinnedImageView: NSView {
     var image: ScreenshotImage?
-    var recognizedText: PinnedTextContent?
+    var recognizedText: PinnedTextContent? {
+        didSet {
+            selection = nil; selectingText = false
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private(set) var selection: PinnedTextSelection?
+    private var selectingText = false
+    private var textTracking: NSTrackingArea?
+    var selectedText: String? {
+        guard let selection, let text = recognizedText?.text(in: selection), !text.isEmpty else { return nil }
+        return text
+    }
 
     init(image: ScreenshotImage, size: CGSize) {
         self.image = image
@@ -236,11 +289,79 @@ private final class DraggablePinnedImageView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
-    override var mouseDownCanMoveWindow: Bool { true }
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
-        window?.performDrag(with: event)
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        if let hit = recognizedText?.hit(at: point, in: bounds) {
+            selection = PinnedTextSelection(anchor: hit, extent: hit)
+            selectingText = true
+            needsDisplay = true
+        } else {
+            selection = nil; selectingText = false; needsDisplay = true
+            window?.performDrag(with: event)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard selectingText, var selection, let recognizedText else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if let extent = recognizedText.hit(at: point, in: bounds) ?? recognizedText.nearest(to: point, in: bounds) {
+            selection.extent = extent
+            self.selection = selection
+            needsDisplay = true
+        }
+        NSCursor.iBeam.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if selectingText { mouseDragged(with: event) }
+        selectingText = false
+    }
+
+    @objc func copy(_ sender: Any?) { (window as? PinnedWindow)?.copy(sender) }
+    override func selectAll(_ sender: Any?) { selectAllText() }
+
+    func selectAllText() {
+        selection = recognizedText?.entireSelection
+        selectingText = false
+        needsDisplay = true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+        for line in recognizedText?.lines ?? [] {
+            for character in line.characters {
+                addCursorRect(PinnedTextContent.viewRect(character.box, in: bounds), cursor: .iBeam)
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let textTracking { removeTrackingArea(textTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved], owner: self)
+        textTracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+    override func mouseMoved(with event: NSEvent) { updateCursor(event) }
+    private func updateCursor(_ event: NSEvent) {
+        let hit = recognizedText?.hit(at: convert(event.locationInWindow, from: nil), in: bounds)
+        (hit == nil ? NSCursor.arrow : NSCursor.iBeam).set()
     }
 
     override func scrollWheel(with event: NSEvent) { window?.scrollWheel(with: event) }
@@ -249,6 +370,16 @@ private final class DraggablePinnedImageView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
         context.interpolationQuality = .high
+        context.saveGState()
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
         context.draw(image.cgImage, in: bounds)
+        context.restoreGState()
+        if let selection, let recognizedText {
+            let highlight = NSBezierPath()
+            for rect in recognizedText.rectangles(in: selection, bounds: bounds) { highlight.appendRect(rect) }
+            NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35).setFill()
+            highlight.fill()
+        }
     }
 }

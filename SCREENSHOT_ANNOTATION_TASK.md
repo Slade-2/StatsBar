@@ -88,6 +88,9 @@
 
 - [x] 提交12：复用滚轮累积器，中心锚点等比缩放、当前显示器尺寸/位置钳制。
 - [x] 提交13：异步本地Vision OCR、逐字归一化框、临时4096缩图、关闭取消/释放、拷贝全部文字菜单。
-- [ ] 提交14：按字跨行拖选/高亮、I-beam、CmdC/CmdA、缩放贴合与最终构建/生命周期/空闲CPU验证。
+- [x] 提交14：按字跨行拖选/高亮、I-beam、CmdC/CmdA、缩放贴合与最终构建/生命周期/空闲CPU验证。
 
 继续codex/screenshot-annotate，按12/13/14追加，不推送、不合并。原agent.md未提交差异原样保留，仅本任务记录独立入提交。OCR不扩展到截图/标注会话，无网络和识别提示UI。
+
+
+修复轮4最终验证：clean debug/release、打包与严格签名、依赖审计通过0warning。Wheel/OCR/Selection/Lifecycle/Flow源码harness通过；原生拖词CmdC、CmdA/CmdC、1.1倍滚轮高亮、无选择复制原图、无文字菜单禁用均通过。56完成+10取消的原生像素回调/窗口与文字弱引用全部释放，RSS暖机后约351MiB稳定。相同启动、隔离同设置main基线均值3.833%，本分支3.999%，短测同量级；用户设置原始字节哈希未变，隔离偏好域已清理。大图OCR首轮未匹配、复测和连续三轮通过，准确率边界保留记录；真实移窗/拖角/触控板/非激活悬停/跨屏留用户确认。详情ignored build/verification/screenshot-round4/VERIFICATION.md；不推送/合并，分支App运行供测试。

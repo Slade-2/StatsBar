@@ -493,3 +493,19 @@
 - NSLock保护job的source/request/取消标记和completion，弱引用排队；close清source/callback并cancel当前VNRequest，迟到回调无作用；运行中框架用图在cancel返回后随autoreleasepool清理。窗口清recognizedText，与原图片生命周期一致；失败/无文字静默降级，无角标、转圈、弹窗或轮询。菜单复制改“复制图片”，加“拷贝全部文字”，autoenablesItems=false保证无结果真正禁用。
 - swift build与OCRChecks实际源码harness通过0warning：真实Vision输出三行“StatsBar OCR 12345”/“let count = 42; code_AB9”/“中文测试 繁體文字”逐字等于测试图；顺序、每字符数/归一化非空框、菜单/纯文本剪贴板正确。orderFront立即可见且OCR未回调；纯白图无文字禁用；5000×2000只生成临时4096×1638输入；关闭后ScreenshotImage弱引用和已识别结果弱引用均释放，保留旧view不留图片，取消的job不交付。
 - Vision在本机实际提供拉丁字逐字框；空格存在缺框且比例fallback与字框重叠，这是第14步命中时要优先真实字框的依据。测试图及完整框日志在ignored build/verification/screenshot-round4；本提交没有改截图/标注会话或依赖，无编译/运行错误。
+
+
+## 2026-10-21 钉图修复轮4：提交14（文字拖选与最终验证）
+
+- 新增按行/字位置的轻量选择区间；Vision归一化bottom-left框每次按当前flipped view bounds映射，背景CGImage用坐标变换保持原显示方向，缩放不存像素框/不复制底图。文字按下拖选、逆向/跨行、系统选择色半透明复合path高亮；空白清选择后走原performDrag。空格比例兜底框会压到实际字框，命中优先真实非空格字，再取最近中心，避免点O变成空格。
+- CmdC有选区纯文本/无选区原PNG，CmdA全选；Window sendEvent/performKeyEquivalent与标准responder action共用处理，nonactivating面板不依赖App激活。右键“复制图片”始终原图，新增“拷所选文字”，无选区/无结果禁用；保存仍为原图。正在编码旧PNG时复制文字会取消旧图片剪贴板写入，避免迟到覆盖新文本，保留原任务gate至defer，保存任务不受影响。
+- 文本鼠标I-beam与空白arrow，动态cursorRects及activeAlways mouseMoved/entered/exited保证非key悬停；SDK明确activeAlways不支持cursorUpdate组合，去掉无效组合。文字按下不把窗口自动拖走，非文字手动窗口拖动/原resizable与跨Space等参数保留。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格校验、git diff --check通过，产品及最终harness构建0warning/0error；Package.swift/Package.resolved不变，仅Pin相关3个源码文件与任务/agent记录改变，不改截图/标注/设置。
+- Wheel/OCR/Selection/Lifecycle/Flow实际源码harness通过：粗/精细步进与静默reset、非keyview→panel不激活、最小最大/负坐标/中心；真实Vision中英简繁/代码数字逐字匹配、逐字框/顺序/空白图禁用与图片复制、5000px临时4096px；词/繁体字/反向/跨行、CmdC/CmdA、菜单、缩放归一化贴合、原图复制保存无高亮、旧PNG竞争；原Controller钉图10张/释放、保存路径与双击PNG回归。
+- 原生CUA成功拖选count并CmdC剪贴板精确等于count；CmdA/CmdC三行混排代码逐字一致；原生滚轮窗口截图宽1200→1320px（×1.1）且高亮贴合；点击空白后CmdC为原生原图PNG字节相同；无文字图片右键两个文字项AX明确disabled。生产控件+已知合成图证据native-*.png/log，不声称已在真实截图/任意字体上达到100%准确率。
+- 生命周期扩到56张完成+10张中途取消，CGDataProvider释放回调确认每块原生像素分配释放；结果/窗口弱引用全部nil、每批NSApp.windows为0。短16张RSS仍升，扩展后暖机约110→325MiB，取消峰值后约351MiB，后3批×5稳定351MiB，表现符合框架驻留缓存，未见按张持有图/结果；测试诊断malloc pressure relief=0，产品没有该调用或强制清缓存轮询。未把RSS立即回落当已通过。
+- 大图真实OCR新增首轮文本断言未匹配，当时未打印结果，无法确认是识别误差或框架错误；不改生产代码/配置单次复测及随后连续3次均匹配（末轮无框架error日志）。保留这项不确定性，Vision准确率不能对小字/模糊图作保证；程序按最佳候选原样复制，不做二次纠错。
+- 原生窗口移位/拖角自动化尝试frame未改变；用766be91原PinnedWindow同helper对照也完全不变，说明不能将该接口算实体通过。选字拖动/滚轮本轮原生有效，与之前接口不支持区分。非激活悬停、实体触控板、移窗/拖角/跨屏/桌面仍待用户确认，程序路由及变更尺寸后的贴合已通过。
+- 首次selectAll遗漏NSResponder override导致产品编译错误，补齐后最终clean通过；临时profile helper的try放precondition autoclosure错误改先读取；临时Python转义SyntaxWarning不属于产品Swift且已结束，最终日志0warning。完整证据ignored build/verification/screenshot-round4/VERIFICATION.md。
+- 同open -n .app、预热10秒、2×15秒CPU：main3.599/4.066%（均值3.833%），本分支3.932/4.065%（均值3.999%），短测同量级、均值差0.17百分点，不声称统计严格相等。74个main基线源码/构建文件逐blob匹配b4362dc；main仅能读schema7，复制App仅隔离bundle ID/偏好域并复制同设置（只在隔离域降封套7），避免读取用户8时退默认；结束删除隔离域，原StatsBar.Settings字节SHA不变。
+- 12/13/14三个追加提交停codex/screenshot-annotate，不推送/合并/main变更；最终release App运行供用户测试。原agent.md五行未提交差异逐字保持，仅本任务追加记录独立入提交。
