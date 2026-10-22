@@ -5,6 +5,8 @@ final class ScreenshotController {
     private let engine = ScreenshotEngine()
     private let pins = PinnedScreenshotStore()
     private var session: AreaSelectionWindow?
+    private var scrollSession: ScrollCaptureSession?
+    private var scrollPanel: ScrollCapturePanel?
     private var saveDirectory = "~/Pictures"
     private var pinHotkey = "⌥⌘P"
     private var hud: ScreenshotHUD?
@@ -33,6 +35,7 @@ final class ScreenshotController {
     }
 
     func pin() {
+        if scrollSession != nil { return }
         if let session {
             guard session.captureRect != nil else { session.selectionView?.showMessage("请先选择截图区域"); return }
             if let screen = session.screen ?? NSScreen.main { perform(.pin, on: screen) }
@@ -56,12 +59,16 @@ final class ScreenshotController {
     }
 
     func trigger() {
+        guard scrollSession == nil, outputTask == nil else { return }
         if let session { session.show(); return }
         engine.trigger()
     }
 
     func cancelCapture() {
         engine.cancel()
+        scrollSession?.cancel()
+        scrollSession = nil
+        scrollPanel?.close(); scrollPanel = nil
         outputTask?.cancel()
         session?.cancel()
         session = nil
@@ -72,6 +79,11 @@ final class ScreenshotController {
     private func perform(_ action: ScreenshotAction, on screen: NSScreen) {
         guard outputTask == nil, let window = session, let view = window.selectionView,
               let rect = window.captureRect else { return }
+        if action == .scroll {
+            guard view.canvas.document.objects.isEmpty, view.canvas.textEditor == nil else { return }
+            startScroll(rect: rect, screen: screen, window: window)
+            return
+        }
         if action == .pin, pins.windows.count >= PinnedScreenshotStore.limit {
             view.showMessage("钉图已达上限（10 张）")
             return
@@ -101,4 +113,63 @@ final class ScreenshotController {
             }
         }
     }
+
+    private func startScroll(rect: CGRect, screen: NSScreen, window: AreaSelectionWindow) {
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        let point = CGPoint(x: rect.midX, y: primaryTop - rect.midY)
+        guard let target = ScrollCaptureTarget.resolve(at: point) else {
+            showHUD("未找到选区下的目标窗口", on: screen); return
+        }
+        guard CGPreflightPostEventAccess() else {
+            showHUD("长截图需要辅助功能权限，请在系统设置中允许 StatsBar", on: screen); return
+        }
+        guard let geometry = ScreenshotGeometry(selection: rect, screenFrame: screen.frame, scale: screen.backingScaleFactor) else { return }
+        window.close()
+        let panel = ScrollCapturePanel(rect: geometry.globalRect, screen: screen)
+        let capture = ScrollCaptureSession(environment: .init(capture: { [weak self] reply in
+            Task { @MainActor [weak self] in
+                guard let self else { reply(nil); return }
+                let result = try? await self.engine.capture(rect: geometry.globalRect, screen: screen)
+                reply(result?.image)
+            }
+        }, targetIsValid: { target.isUnchanged() }, scroll: {
+            target.scroll(pixels: max(1, Int(geometry.pixelRect.height * 0.75)), scale: screen.backingScaleFactor)
+        }))
+        capture.onUpdate = { [weak self, weak capture] preview, height, paused in
+            Task { @MainActor [weak self, weak capture] in
+                guard let self, let capture, self.scrollSession === capture else { return }
+                self.scrollPanel?.update(preview: preview, height: height, paused: paused)
+            }
+        }
+        capture.onEnd = { [weak self, weak capture] result in
+            Task { @MainActor [weak self, weak capture] in
+                guard let self, let capture, self.scrollSession === capture else { return }
+                self.scrollPanel?.close(); self.scrollPanel = nil; self.scrollSession = nil
+                switch result {
+                case .cancelled: break
+                case .aborted(let message): self.showHUD(message, on: screen)
+                case .completed(let image, let message):
+                    let asset = ScreenshotImage(cgImage: image, pointSize: CGSize(width: CGFloat(image.width) / screen.backingScaleFactor,
+                        height: CGFloat(image.height) / screen.backingScaleFactor))
+                    if self.pins.pin(asset, at: geometry.globalRect, on: screen, source: "scroll") {
+                        if let message { self.showHUD(message, on: screen) }
+                    } else {
+                        let directory = self.saveDirectory
+                        self.outputTask = Task { [weak self] in
+                            defer { self?.outputTask = nil }
+                            do {
+                                let url = try await ScreenshotOutput.save(asset, directory: directory)
+                                self?.showHUD((message.map { $0 + "；" } ?? "") + "钉图已满，长截图已保存：\(url.lastPathComponent)", on: screen)
+                            } catch { self?.showHUD(error.localizedDescription, on: screen) }
+                        }
+                    }
+                }
+            }
+        }
+        panel.onFinish = { [weak capture] in capture?.finish() }
+        panel.onCancel = { [weak capture] in capture?.cancel() }
+        scrollSession = capture; scrollPanel = panel
+        panel.show(); capture.start()
+    }
+
 }
