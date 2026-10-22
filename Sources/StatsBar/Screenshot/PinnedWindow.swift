@@ -29,12 +29,13 @@ import AppKit
 @MainActor
 final class PinnedScreenshotStore {
     static let limit = 10
+    var saveDirectory = "~/Pictures"
     private(set) var windows: [PinnedWindow] = []
 
     @discardableResult
-    func pin(_ image: ScreenshotImage, at rect: CGRect, on screen: NSScreen) -> Bool {
+    func pin(_ image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, source: String = "unspecified") -> Bool {
         guard windows.count < Self.limit else { return false }
-        let window = PinnedWindow(image: image, at: rect, on: screen)
+        let window = PinnedWindow(image: image, at: rect, on: screen, source: source, saveDirectory: { [weak self] in self?.saveDirectory ?? "~/Pictures" })
         window.onClose = { [weak self, weak window] in
             self?.windows.removeAll { $0 === window }
         }
@@ -53,8 +54,23 @@ final class PinnedWindow: NSPanel {
     var onClose: (() -> Void)?
     private let imageView: DraggablePinnedImageView
     private var outputTask: Task<Void, Never>?
+    private var outputIsImageCopy = false
+    private var recognition: PinnedTextRecognition?
+    private weak var activeTextMenu: NSMenu?
+    private let saveDirectory: () -> String
+    private var hud: ScreenshotHUD?
+    private var wheel = ScreenshotScrollSteps()
+    private var lastScrollTime: TimeInterval?
+    private var wheelCenter: CGPoint?
+    private var lastWheelFrame: CGRect?
+    private let zoomBadge = PinnedZoomBadge()
+    private var initialWidth: CGFloat = 0
+    private var lastDisplayWidth: CGFloat = 0
+    private var resizeObserver: NSObjectProtocol?
+    private var hideZoomTask: Task<Void, Never>?
 
-    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen) {
+    init(image: ScreenshotImage, at rect: CGRect, on screen: NSScreen, source: String = "unspecified", saveDirectory: @escaping () -> String = { "~/Pictures" }) {
+        self.saveDirectory = saveDirectory
         let visible = screen.visibleFrame
         let scale = min(1, min(visible.width / image.pointSize.width, visible.height / image.pointSize.height))
         let size = CGSize(width: image.pointSize.width * scale, height: image.pointSize.height * scale)
@@ -72,14 +88,28 @@ final class PinnedWindow: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hasShadow = true
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
         isReleasedWhenClosed = false
         animationBehavior = .none
         aspectRatio = image.pointSize
         contentMinSize = CGSize(width: min(40, size.width), height: min(40, size.height))
         imageView.autoresizingMask = [.width, .height]
         imageView.setAccessibilityLabel("钉图")
-        imageView.setAccessibilityHelp("拖动移动；拖动边角等比缩放；右键复制、保存或关闭。")
+        imageView.setAccessibilityHelp("文字可拖选，⌘C复制选区、⌘A全选文字；空白处拖动移动，滚轮或拖角缩放，右键更多操作。")
         contentView = imageView
+        initialWidth = frame.width
+        lastDisplayWidth = frame.width
+        zoomBadge.alphaValue = 0
+        imageView.addSubview(zoomBadge)
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showZoomIfChanged() }
+        }
+        recognition = PinnedTextRecognition(image: image.cgImage, sourceName: source) { [weak self] content in
+            guard let self, self.imageView.image != nil else { return }
+            self.imageView.recognizedText = content
+            self.refreshTextMenu()
+            self.recognition = nil
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -87,25 +117,130 @@ final class PinnedWindow: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { close() }
 
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleTextShortcut(event) { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handleTextShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    private func handleTextShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c": copy(nil); return true
+        case "a": selectAll(nil); return true
+        default: return false
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if handleTextShortcut(event) { return }
         if HotkeyConfig.isCancelKey(event.keyCode) { close(); return }
         super.keyDown(with: event)
     }
 
-    @objc func copy(_ sender: Any?) { copyImage() }
+    override func scrollWheel(with event: NSEvent) {
+        guard imageView.image != nil, let screen = screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        // Match the shared control's quiet-period reset without scheduling a
+        // timer: the next event starts a fresh accumulation after 300ms.
+        if let lastScrollTime, event.timestamp - lastScrollTime > 0.3 || event.timestamp < lastScrollTime {
+            wheel.reset(); wheelCenter = nil
+        }
+        if lastWheelFrame != frame { wheelCenter = nil }
+        if wheelCenter == nil { wheelCenter = CGPoint(x: frame.midX, y: frame.midY) }
+        lastScrollTime = event.timestamp
+        let step = wheel.step(event)
+        let finished = event.phase.contains(.ended) || event.phase.contains(.cancelled) || event.momentumPhase.contains(.ended)
+        defer { if finished { wheel.reset(); wheelCenter = nil; lastWheelFrame = nil } }
+        guard step != 0, let center = wheelCenter else { return }
+        let content = contentRect(forFrameRect: frame)
+        let chrome = CGSize(width: frame.width - content.width, height: frame.height - content.height)
+        let basis = CGRect(x: center.x - frame.width / 2, y: center.y - frame.height / 2, width: frame.width, height: frame.height)
+        let next = PinnedWindowGeometry.scaled(basis, by: pow(1.1, CGFloat(step)), aspect: aspectRatio,
+            visible: visible, chrome: chrome, scale: screen.backingScaleFactor)
+        setFrame(next, display: true)
+        // Carry the sub-point center through one gesture so AppKit's frame
+        // alignment cannot accumulate half-point drift on every event.
+        wheelCenter = CGPoint(x: next.midX, y: next.midY)
+        lastWheelFrame = frame
+    }
+
+    private func showZoomIfChanged() {
+        guard initialWidth > 0, imageView.image != nil, frame.width != lastDisplayWidth else { return }
+        lastDisplayWidth = frame.width
+        zoomBadge.setPercentage(Int((frame.width / initialWidth * 100).rounded()))
+        // Reset an in-flight fade as well as its delay during continuous resize.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            zoomBadge.animator().alphaValue = 1
+        }
+        hideZoomTask?.cancel()
+        hideZoomTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.15
+                self.zoomBadge.animator().alphaValue = 0
+            }, completionHandler: nil)
+            self.hideZoomTask = nil
+        }
+    }
+
+    @objc func copy(_ sender: Any?) {
+        if imageView.selectedText != nil { copySelectedText() }
+        else { copyImage() }
+    }
+
+    override func selectAll(_ sender: Any?) { imageView.selectAllText() }
 
     override func rightMouseDown(with event: NSEvent) {
+        NSMenu.popUpContextMenu(contextMenu(), with: event, for: imageView)
+    }
+
+    private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        for (title, selector) in [
-            ("复制", #selector(copyImage)),
-            ("保存", #selector(saveImage)),
-            ("关闭", #selector(closePin))
+        menu.autoenablesItems = false
+        for (title, selector, enabled) in [
+            ("复制图片", #selector(copyImage), imageView.image != nil),
+            ("拷所选文字", #selector(copySelectedText), imageView.selectedText != nil),
+            ("拷贝全部文字", #selector(copyAllText), imageView.recognizedText?.lines.isEmpty == false),
+            ("保存", #selector(saveImage), imageView.image != nil),
+            ("关闭", #selector(closePin), true)
         ] {
             let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             item.target = self
+            item.isEnabled = enabled
             menu.addItem(item)
         }
-        NSMenu.popUpContextMenu(menu, with: event, for: imageView)
+        activeTextMenu = menu
+        return menu
+    }
+
+    private func refreshTextMenu() {
+        activeTextMenu?.items.first { $0.action == #selector(copySelectedText) }?.isEnabled = imageView.selectedText != nil
+        activeTextMenu?.items.first { $0.action == #selector(copyAllText) }?.isEnabled = imageView.recognizedText?.lines.isEmpty == false
+    }
+
+    @objc private func copySelectedText() {
+        guard let text = imageView.selectedText else { return }
+        copyText(text)
+    }
+
+    @objc private func copyAllText() {
+        guard let text = imageView.recognizedText?.allText, !text.isEmpty else { return }
+        copyText(text)
+    }
+
+    private func copyText(_ text: String) {
+        // A previous large PNG encode must not overwrite a newer text copy.
+        // Keep the task gate until its defer completes; saves stay independent.
+        if outputIsImageCopy { outputTask?.cancel() }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc private func copyImage() { export(save: false) }
@@ -114,10 +249,18 @@ final class PinnedWindow: NSPanel {
 
     private func export(save: Bool) {
         guard outputTask == nil, let image = imageView.image else { return }
+        let directory = saveDirectory()
+        outputIsImageCopy = !save
         outputTask = Task { [weak self] in
-            defer { self?.outputTask = nil }
+            defer { self?.outputTask = nil; self?.outputIsImageCopy = false }
             do {
-                if save { _ = try await ScreenshotOutput.save(image) }
+                if save {
+                    let url = try await ScreenshotOutput.save(image, directory: directory)
+                    guard let self, !Task.isCancelled, let screen = self.screen ?? NSScreen.main else { return }
+                    self.hud?.close()
+                    self.hud = ScreenshotHUD(message: "已保存至 \(url.deletingLastPathComponent().path)", on: screen)
+                    self.hud?.show()
+                }
                 else { try await ScreenshotOutput.copy(image) }
             } catch {
                 guard let self, self.isVisible, !Task.isCancelled else { return }
@@ -130,8 +273,15 @@ final class PinnedWindow: NSPanel {
     }
 
     override func close() {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+        hideZoomTask?.cancel(); hideZoomTask = nil
+        activeTextMenu?.cancelTracking(); activeTextMenu = nil
+        recognition?.cancel(); recognition = nil
+        imageView.recognizedText = nil
         outputTask?.cancel()
         outputTask = nil
+        hud?.close(); hud = nil
         imageView.image = nil
         contentView = nil
         orderOut(nil)
@@ -142,11 +292,42 @@ final class PinnedWindow: NSPanel {
     }
 }
 
-/// Like Shotnix's NSImageView subclass, drags pass to the window. Drawing uses
-/// the original CGImage directly; resizing only changes this view's bounds.
+enum PinnedWindowGeometry {
+    static func scaled(_ frame: CGRect, by factor: CGFloat, aspect: CGSize, visible: CGRect,
+                       chrome: CGSize = .zero, scale: CGFloat = 1) -> CGRect {
+        guard aspect.width > 0, aspect.height > 0, visible.width > chrome.width, visible.height > chrome.height, scale > 0 else { return frame }
+        let ratio = aspect.width / aspect.height
+        let maximum = min(visible.width - chrome.width, (visible.height - chrome.height) * ratio)
+        let proposed = min(max((frame.width - chrome.width) * factor, min(100, maximum)), maximum)
+        let width = min(maximum, (proposed * scale).rounded() / scale)
+        // Align before setFrame: a value like 440.00000000000006 otherwise
+        // gets rounded UP by AppKit. Include the panel's native resize border.
+        let size = CGSize(width: width + chrome.width,
+                          height: min(visible.height, (width / ratio * scale).rounded() / scale + chrome.height))
+        return ScreenshotWindowLayout.clamped(CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                                     width: size.width, height: size.height), to: visible)
+    }
+}
+
+/// Image-only areas retain Shotnix's window dragging. Text hit testing and
+/// highlighting map normalized boxes into the current bounds on every use.
 @MainActor
 private final class DraggablePinnedImageView: NSView {
     var image: ScreenshotImage?
+    var recognizedText: PinnedTextContent? {
+        didSet {
+            selection = nil; selectingText = false
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private(set) var selection: PinnedTextSelection?
+    private var selectingText = false
+    private var textTracking: NSTrackingArea?
+    var selectedText: String? {
+        guard let selection, let text = recognizedText?.text(in: selection), !text.isEmpty else { return nil }
+        return text
+    }
 
     init(image: ScreenshotImage, size: CGSize) {
         self.image = image
@@ -154,18 +335,128 @@ private final class DraggablePinnedImageView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
-    override var mouseDownCanMoveWindow: Bool { true }
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
-        window?.performDrag(with: event)
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        if let hit = recognizedText?.hit(at: point, in: bounds) {
+            selection = PinnedTextSelection(anchor: hit, extent: hit)
+            selectingText = true
+            needsDisplay = true
+        } else {
+            selection = nil; selectingText = false; needsDisplay = true
+            window?.performDrag(with: event)
+        }
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        guard selectingText, var selection, let recognizedText else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if let extent = recognizedText.hit(at: point, in: bounds) ?? recognizedText.nearest(to: point, in: bounds) {
+            selection.extent = extent
+            self.selection = selection
+            needsDisplay = true
+        }
+        NSCursor.iBeam.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if selectingText {
+            mouseDragged(with: event)
+            if let selection, selection.extent == selection.anchor {
+                self.selection = nil
+                needsDisplay = true
+            }
+        }
+        selectingText = false
+    }
+
+    @objc func copy(_ sender: Any?) { (window as? PinnedWindow)?.copy(sender) }
+    override func selectAll(_ sender: Any?) { selectAllText() }
+
+    func selectAllText() {
+        selection = recognizedText?.entireSelection
+        selectingText = false
+        needsDisplay = true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+        for line in recognizedText?.lines ?? [] {
+            for character in line.characters {
+                addCursorRect(PinnedTextContent.viewRect(character.box, in: bounds), cursor: .iBeam)
+            }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let textTracking { removeTrackingArea(textTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved], owner: self)
+        textTracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+    override func mouseMoved(with event: NSEvent) { updateCursor(event) }
+    private func updateCursor(_ event: NSEvent) {
+        let hit = recognizedText?.hit(at: convert(event.locationInWindow, from: nil), in: bounds)
+        (hit == nil ? NSCursor.arrow : NSCursor.iBeam).set()
+    }
+
+    override func scrollWheel(with event: NSEvent) { window?.scrollWheel(with: event) }
     override func rightMouseDown(with event: NSEvent) { window?.rightMouseDown(with: event) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
         context.interpolationQuality = .high
+        context.saveGState()
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
         context.draw(image.cgImage, in: bounds)
+        context.restoreGState()
+        if let selection, let recognizedText {
+            let highlight = NSBezierPath()
+            for rect in recognizedText.rectangles(in: selection, bounds: bounds) { highlight.appendRect(rect) }
+            NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35).setFill()
+            highlight.fill()
+        }
+    }
+}
+
+/// Window decoration only; image export always uses the unchanged backing CGImage.
+@MainActor
+private final class PinnedZoomBadge: NSView {
+    private var text = ""
+    private let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+        .foregroundColor: NSColor.white
+    ]
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setPercentage(_ percentage: Int) {
+        text = "缩放：\(percentage)%"
+        let size = (text as NSString).size(withAttributes: attributes)
+        frame = CGRect(x: 8, y: 8, width: ceil(size.width) + 14, height: ceil(size.height) + 10)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.7).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        (text as NSString).draw(at: CGPoint(x: 7, y: 5), withAttributes: attributes)
     }
 }

@@ -6,7 +6,7 @@ Source: https://github.com/OMARVII/Shotnix (OMARVII/Shotnix)
 
 Revision: `1658678f545115e80038ded63742458f3ae8ffda`
 
-License: MIT License. Only the area-selection and pinned-screenshot portions are adapted, including a reduced four-action post-capture overlay. No recording, history, annotation, OCR, updater, or hotkey dependencies are included.
+License: MIT License. Adapted portions: single-display frozen area selection with a docked annotation/action toolbar, pinned screenshots, and the AnnotationObject/AnnotationRenderer subset for arrows, hollow rectangles, text, and pixelated redaction. Annotation canvas, toolbar, window, and text-editor interactions are used as references for the integrated StatsBar selection canvas. No other annotation tools, recording, history, OCR, updater, or hotkey dependencies are included.
 
 The upstream Swift files have no per-file copyright header; the upstream MIT license notice is preserved in the adapted files and below.
 

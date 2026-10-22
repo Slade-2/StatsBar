@@ -355,3 +355,190 @@
 - main ccab71fd独立archive打包，两版本同open -n .app启动，仅单实例，无设置或弹窗，预热10秒，2×15秒累计CPU：main 4.330/4.264%（均值4.297%），分支3.997/4.065%（均值4.031%）；未见回退，不能证明长期严格一致。初次脚本用/tmp路径匹配不到真实/private/tmp进程，改realpath后重新测量。
 - 原生UI工具通过正式App完整路径读取报timeoutReached；NSHostingView离屏cacheDisplay内容不完整，不作视觉通过依据。权限撤销/重授权及重启、设置状态、浏览器前台全局键、真实副屏/Retina内容对位无黑边与overlay不入镜、外部粘贴/文件打开、真实拖动/拖角/跨桌面/右键和RSS回落仍需用户测试。相关日志和测试代码在ignored build/verification/screenshot-pin，详细边界见VERIFICATION.md。
 - 最终停在codex/screenshot-pin，按引擎/悬浮条钉图/设置热键迁移三提交，不推送、不合并；原工作区agent.md记录恢复为未提交。新App重启供用户测试。
+
+
+## 2026-10-21 截图 v2：提交 1（四工具编辑器）
+
+- 用户真机验收 v1 后授权推送/PR/merge。已推送 codex/screenshot-pin，PR #8（https://github.com/Slade-2/StatsBar/pull/8）以 merge commit 合并为 main b4362dc；祖先检查确认包含3a67aae/b0810b3/259bc3d。从最新 main 新建 codex/screenshot-annotate。原有agent.md未提交差异逐字节保持，不进入任何提交。
+- 读取 v1 固定 Shotnix 1658678 的 Annotation 六文件；仅摘 AnnotationObject 的四工具几何/文字布局与 AnnotationRenderer 的箭头、统一原生导出、正向绘制、遮挡失败不露原图等路径，保留 MIT 全文。Canvas/Window/文字输入/工具条按四工具重新实现，无其他工具或自有历史/设置耦合，无新依赖。
+- 标注对象采用左上角像素坐标的值类型；原始ScreenshotImage不可变，撤销/重做为对象数组快照，一次拖动仅落一个快照。六色默认红、细中粗三档默认中，控制线宽/字号/像素化块大小；点选可移动、Delete删除、点击输入文字与双击文字重编，Command Return确认，Esc/取消/关窗直接取消，无未保存弹窗。
+- 视图只做等比显示变换；完成时按原CGImage width/height在1px坐标上下文中绘制，输出pointSize不变。马赛克为40/64/96px档降采样后最近邻放大，只缓存很小的低分辨率tile，替换区域不透明，分配失败盖灰色不显示原文。预览与导出使用同一Renderer。
+- swift build通过，产品0 warning。独立真实源码harness验证1200×800px四工具输出、上下角像素/方向、取消PNG逐字节不变、三档马赛克不同且块内像素均匀不透明、10步撤销重做与分叉清redo、真实canvas NSEvent绘制/移动/Delete/文字双击重编、6次CmdZ/ShiftCmdZ、改变窗口大小前后导出PNG完全相同、完成回图，全部通过。100%看native-all-tools.png，箭头/矩形/文字锐利；三档对示例账号/密码文字打码后不可辨认。
+- 3600×2200原图→1200pt预览，连续60帧变化的马赛克区域绘制，中位3.51ms/p95 3.79ms；此为离屏同渲染管线计时，不代替真实触控板/副屏交互。源码未遇编译错误；临时harness的weak变量有未变更警告，不属于产品。未接入悬浮条，留在第二提交；最终clean/release/打包及CPU比较将在第二提交后验证。
+
+
+## 2026-10-21 截图 v2：提交 2（悬浮条接入与验证）
+
+- 悬浮条在钉图前加入铅笔图标“标注”，条宽同步增加并保留边缘钳制。点击先关条，再创建唯一AnnotationWindowController；编辑时再次触发只前置当前编辑器。完成回流新ScreenshotImage，取消/Esc/关窗回流同一个原图对象，原选区与屏幕位置继续用于回条；已有钉图不改。关闭截图总流程时抑制回条，退出时释放所有。
+- THIRD_PARTY_NOTICES扩大Shotnix范围到AnnotationObject/Renderer四工具子集，并说明Canvas/Toolbar/Window/TextEditor仅参考；许可证正文不改并随App Resources打包。Package.swift/Package.resolved无差异，不新增依赖或设置持久化。
+- 第一提交补上窗口级⌘Return处理，避免文本系统不同command selector影响文字确认；最终harness覆盖按键。最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check全部通过，产品及两个harness均0 warning/0 error。
+- 真实源码集成harness：五按钮顺序、悬浮条钳制/先关条再开窗、单编辑器；取消/Esc/关窗回同一原图对象且复制PNG字节相同；完成→回条→钉图/保存与预期原生合成PNG逐字节一致；旧钉图始终持有同一图像；关闭总流程不复活条且释放控制器，closeAll清理，全部通过。保存测试文件已删除，生产源码不含测试入口。
+- 最初释放测试要求close当下weak立即nil而失败；排查时bar/editor字段已nil、窗口已不可见，下一轮runloop后weak为nil，确认AppKit延迟自动释放而非持有环，改在runloop后验证并保留即时/后续日志，未改产品绕过。临时harness的weak未修改warning也已清理。
+- 最终四工具输出仍1200×800px，改显示尺寸前后PNG相同；100%导出样例箭头/框/文字锐利，账号/密码三档打码不可辨认。10步快照撤销重做、6次真实Window键处理CmdZ/ShiftCmdZ、文字双击重编/移动/Delete、取消原图PNG字节相同均通过。3600×2200原图60帧变化马赛克预览计时中位3.94ms/p95 4.38ms，非物理交互验收。
+- main b4362dc与最终v2均同open -n .app启动、仅单实例、无窗口、预热10秒、2×15秒累计CPU。首轮main3.999%、v2 4.332%有差异，主动复测后main 4.065/4.199%（均值4.132%）、v2 4.133/4.199%（均值4.166%），未见持续回退，不证明长期严格一致；原始首轮与复测日志均保留。源码新增逻辑无空闲定时器或轮询。
+- 浏览器本地file URL被策略拒绝，未绕过，改用公开页尝试前台触发；正式StatsBar完整路径AX读取仍timeoutReached，无法确认真实选区/编辑器交互。测试页已关闭。editor-preview.png的cacheDisplay原生控件文字不完整，不作为完整UI视觉验收；native-all-tools.png是真实Renderer原生导出。中文输入法/真实鼠标与键盘、接近全屏Retina流畅性、真实副屏对位及外部保存/钉图交互仍待用户实测。
+- 详细证据和harness在ignored build/verification/screenshot-annotate/VERIFICATION.md。v2按核心编辑器/悬浮条接入两个提交停在codex/screenshot-annotate，不推送、不合并，最终App已运行供测试。原有agent.md差异仅比较时HEAD blob hash变更，归一化后逐字节相同，未纳入任一提交。
+
+
+## 2026-10-21 截图 v2 修复：提交 3（原地冻结选区）
+
+- 用户反馈原来的“悬浮条→标注新窗口”操作割裂。本轮继续39a862d上的codex/screenshot-annotate，追加提交，不新建分支、不推送、不合并。原有agent.md未提交记录保持原样，采用HEAD正文加本次追加记录单独暂存，不包含原差异。
+- ScreenshotEngine先按鼠标所在屏幕抓一次原生分辨率整屏，再由ScreenshotController显示唯一AreaSelectionWindow；overlay尚未创建，因此不会入镜。权限预检/单次请求及引导不改，无新增常驻计时器。所有后续选区从同一冻结帧裁出，不再读取桌面。
+- 改造原选区overlay：框选后保留，选区外暗化、八手柄缩放、边框/内部拖动、方向键1pt/Shift10pt、选区外重新框选。一行工具栏默认下方、底部放不下翻上方、近全屏贴内部底边，根视图承载不受选区裁剪；双击内部完成，Esc/右键/✗取消，复制/保存/钉图直接结束。删除QuickAccessOverlay及旧二段入口，钉图本体、上限和设置不动。
+- 仅给原Renderer补sourceRect和releaseSource：对象绘图路径保留，完成在原选区像素尺寸上下文里直接输出独立图像，不把CGImage.cropping共享的整屏底层数据带进钉图。关闭显式清空view/Renderer冻结引用和临时Esc监听，即便AppKit仍持有window或测试持有旧view也不持有冻结帧。输出编码期间锁选区，取消继续可用，失败保留会话提示。
+- swift build、独立真实源码harness通过（零warning）：移动前后输出像素对应冻结帧不同位置；200×100pt→400×200px；八方向手柄和缩放输出尺寸、1/10pt微调、负坐标屏幕转换、外部重选、工具栏下/上/内翻转与钳制、双击完成、三条取消路径、持有输出/旧view时冻结对象仍立即释放。标注融合和标准field editor在提交4进行。
+- 工具编辑第一次试图在同一个apply_patch里Delete/Add同一路径被拒绝，未改文件；改用整段替换后成功。产品编译未遇错误。验证代码和日志在ignored build/verification/screenshot-inplace。
+
+
+## 2026-10-21 截图 v2 修复：提交 4（原地标注融合）
+
+- 复用现有AnnotationCanvas/Object/Document/Renderer：原选区成为canvas视图边界，去掉独立窗口fit留白，坐标仍为选区左上角原生像素；移动/缩放仅改frame/sourceRect，不重建或缩放标注对象，完成由既有Renderer在当前原生裁切尺寸合成并裁掉越界内容。保持模型、箭头/矩形/文字/像素化算法及快照撤销逻辑，不复制全图作预览。
+- 一行工具栏补齐四工具、直接可见六色和三档、撤销/重做、钉图/保存/取消/完成；工具可再点关闭回到内部拖框。独立chrome层显示完整边框/八手柄，canvas裁剪而toolbar为根视图兄弟，近全屏贴内仍可点。事件优先工具栏→手柄/边框→标注/文字→无工具内部移动，外部重选清对象和历史；按键1/10pt、CmdZ/ShiftCmdZ和Delete保留。
+- 文字用NSWindow标准共享fieldEditor、NSTextViewDelegate命令和原地布局，原有文字对象提交/重编逻辑沿用；不在每次组合输入更新时反复改字体。双击文字重编，其余内部双击完成并复制。删AnnotationWindowController及自定义文字输入子类，QuickAccessOverlay已在提交3移除，无独立窗口或二段入口。第三方声明改为一体化canvas；钉图本体/上限、设置、依赖不变。
+- 三套最终真实源码harness零warning/error全部PASS：冻结移动后新位置像素；400×200px原生输出与缩放；八手柄、负坐标屏幕、方向键、工具栏翻转钳制；相对箭头移动及缩小裁剪；四工具/真马赛克三档、10步撤销重做和10次窗口快捷键；toolbar真实action、标准fieldEditor身份/marked text中文模拟/双击重编、对象移动Delete、外部重选清历史；编码busy禁止编辑且可取消；三个取消路径不改原图/剪贴板/旧pin，待编码取消不写剪贴板；✓/保存/钉图PNG逐字节匹配合成，第11张拦截且保留会话，关闭清源并保持旧pin。保存测试文件已删除。
+- clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格校验、git diff --check全部通过，产品0 warning；没有新增依赖或空闲计时器。3600×2200原图60帧变化马赛克预览中位3.57ms/p95 3.64ms，为离屏同渲染路径，原生导出边缘100%检查锐利，示例文字打码不可辨认。
+- 同open -n .app启动预热10秒、2×15秒累计CPU：main b4362dc 4.266/4.465%（均值4.365%），本分支3.933/4.265%（均值4.099%），短时未见回退。main归档73个源码/构建文件逐blob匹配main。首个main测量在尚未完成时误启动branch导致进程退出，样本作废，改为等branch结束后单独完整重测main；未改产品绕过。
+- 原生合成UI验证App的AX及真实截图成功，确认完整八手柄、选区暗化、六色三档及单行工具条外观；随后的鼠标自动化30秒timeout，harness已关闭。真实热键冻结、鼠标/中文输入法、副屏对位和大Retina实际流畅性仍待用户真机确认，不把NSEvent/marked text模拟当成物理通过。临时harness弱变量warning修掉后最终编译0warning；产品没有编译错误。证据在ignored build/verification/screenshot-inplace/VERIFICATION.md。
+- 两个追加提交留在codex/screenshot-annotate，不推送、不合并，最终App供用户测试。原有agent.md未提交差异保持原样，单独暂存本次追加记录，不纳入原差异。
+
+
+## 2026-10-21 截图修复轮2：提交5（透明文字与逐工具菜单）
+
+- 继续4972fde上的codex/screenshot-annotate，按5/6/7三提交，不新分支/推送/合并。原有agent.md差异保留且不纳入提交；进度追踪沿用SCREENSHOT_ANNOTATION_TASK.md。
+- 标准field editor关闭drawsBackground、背景clear、无focus ring，markedTextAttributes背景clear且保留标准下划线；文字/光标与标注色同步，调色/字号时保留当前输入控件。未改文字对象提交及原生绘图算法。
+- 一级移除六色色板和细中粗分段，只留四工具/撤销重做/四出口。新增独立AnnotationOptionsBar作根视图兄弟，下/上/近全屏内按两条总高度布局并保持6pt邻接，不受选区裁剪。六色预设及NSColorWell自定义色进入二级，系统取色panel高于捕获窗，结束恢复其层级并关闭；每工具会话内独立颜色和pt数值，切回/选中对象回显，下一会话重置。
+- 删除AnnotationWeight及全部旧三档映射，值对象保存sRGB颜色与原生像素size，Canvas统一points×pixelsPerPoint。默认箭头/框3pt、字16pt、马赛克12pt，对应范围1–20/8–96/2–60。统一AnnotationThicknessControl预览+pt数值，滚轮1pt/事件、精细delta累计10才走一步，单事件最多1步并钳制；只在滚动期间用300ms一次性任务收尾。Document沿用数组快照，增加连续修改前后两个快照合一，实时预览不生成图像副本，不新增空闲轮询。
+- swift build与真实源码OptionsChecks通过，0warning：一级10按钮无旧控件、每工具互不串值、自定义色单次undo、5pt→10px、连续滚动一次undo、精细delta/极值、fieldEditor身份/中文marked text透明、保留输入时改色字号/光标、二级下/上/内邻接与事件优先、重选清历史、原生尺寸与关闭释放。
+- 产品未遇编译错误；临时harness首次对可选markedTextAttributes漏解包导致编译错误，按真实SDK可选类型修正后通过。截图取证、模糊和箭头三点及最终clean/release/CPU验证留后两提交。源码实际只有矩形/打码包围框与移动，缺缩放柄，已向用户说明提交7补上区域对象手柄以满足验收。
+
+
+## 2026-10-21 截图修复轮2：提交6（马赛克/模糊双模式）
+
+- 打码对象新增redactionMode（默认.mosaic，省略字段的现有构造仍为像素化）；size继续原生像素。二级菜单用马赛克/模糊分段与同一滚轮控件，分别2–60/1–60pt、默认12pt，两个模式会话内各记强度；选中对象切模式/强度即时更新并可撤销。一级工具名称改为“打码”，不引入额外工具。
+- 原像素化仍为降采样+最近邻放大和小tile缓存，只改强度来源。新增CoreImage CIGaussianBlur：先从冻结帧裁出打码区域，再clampedToExtent模糊并cropped回原区域，框外像素无法进入滤波；预览和合成共走同路径。仅缓存一个处理后的模糊区域，CIContext按需创建、关闭clearCaches并释放；保留不透明安全底色/失败盖灰逻辑，不加依赖/空闲工作。
+- swift build、OptionsChecks和RedactionChecks均通过且0warning：同段示例账号/密码默认12pt（Retina24px）分别马赛克/模糊后100%查看不可辨认；强度改变输出不同；像素化实测块24px；1200×800原生输出；缺mode默认马赛克；大半径120px处理全蓝区域，四边每像素仍纯蓝不透明，框外纯红完全未被拉入且保持不变；模式菜单真实action、独立强度、选中联动及6步undo、输出和释放。未遇编译/测试错误。
+- 证据与两种原生PNG在ignored build/verification/screenshot-options；最终三项clean构建和CPU/真实透明文字截图于提交7收尾。
+
+
+## 2026-10-21 截图修复轮2：提交7（三点箭头及最终验证）
+
+- 箭头对象补可空control，未设时自动中点直线。预览/导出同走二次贝塞尔曲线，头部向量取end-control的终点切线；按末端弧长收短shaft防止圆头伸出箭尖。曲线命中/边界、整体移动含control同步，像素坐标和原生导出尺寸不变。
+- 箭头选中只画起/终两个方柄与曲线上中点圆柄，无蓝色包围框；弯曲柄按B(0.5)=P0/4+C/2+P1/4反算C，保留抓柄偏移防跳变。一拖只在mouseup落一个既有快照。矩形/打码补八柄区域缩放（原代码只有框/移动，已预先说明），文字继续点选移动/双击重编。
+- 控件收尾修正：NSColorWell.super.activate实测会把预设的1001重置为3，修为激活后再设置1001/orderFrontRegardless；最后验证高于截图1000且可见，关闭恢复旧level。滚轮控件在目标或外部值变化时结束旧交互，覆盖“未停滚即undo再滚”的新分组边界；暴露标准可访问标签/pt值，无新增空闲计时器。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格验证、git diff --check通过，产品及6套源码harness均0warning/0error。旧AnnotationWeight/chooseWeight/mosaicBlock/三档映射检索为空；Package.swift/Package.resolved、引擎/controller、钉图及设置未改。模型/renderer原MIT头保留，不引入第三方依赖。
+- Options/Redaction/Arrow/Flow全部PASS：每工具状态隔离/自定义色和选中实时属性undo、精细delta累计/1pt步进/限值/连续滚动合一（含中途undo再滚）；标准fieldEditor透明marked text/输入中改色字号/光标；双菜单翻转邻接钳制与优先级；模式/强度切换undo、默认12pt=24px马赛克、模糊四边纯蓝不混框外红；端点/弯点无跳变、切线箭头、一拖一undo、曲线移动/区域八柄缩放、10步快照、显示缩放前后导出PNG逐字节相同；冻结选区移动缩小裁剪、三个取消/异步取消、曲线+框+文字+模糊合成后复制/保存/钉图PNG逐字节一致、10张上限和资源释放。
+- 原生验证App使用生产控件与已知渐变底图，截图transparent-marked-text.png取证key=true/fieldResponder=true/marked=true/background=false的组合态模拟、文字无白底边框；transparent-live-color.png展示原生点击后输入文字即时变蓝；three-point-arrow.png仅三点且一级瘦身/二级设置可见。原生改色/撤销和✗关闭已成功，验证App已退出。原生导出曲线100%查看锐利，默认两种打码示例账号密码均不可辨认。
+- 3600×2200图60帧变化mask+曲线，同Renderer离屏预览：马赛克首次12.78ms/中位3.40ms/p95 3.63ms，模糊首次23.69ms/中位6.15ms/p95 7.30ms；非实体设备帧率。
+- 同open -n .app、预热10秒、2×15秒累计CPU：main4.465/4.265%（均值4.365%），分支4.000/4.665%（均值4.332%）。归档main73个源码/构建文件逐blob匹配b4362dc；顺序完整测量，未见短时回退，不代表长期严格相等。
+
+- 产品无编译错误；取色器测试暴露上述层级重置根因已修。临时区域夹具两次失败分别为新打码与旧矩形角重叠、边框移动落在中手柄5pt内，按现有规则分别命中对象/进入缩放；改为非重叠区域和远离柄的边框后通过，未改产品命中规则绕过。UI harness迁入Task的局部函数actor warning补显式@MainActor后最终0warning。
+- 原生滚轮API两入口AXError.notImplemented，原生拖拽尝试也未观察到形状变化；只将对应NSEvent注入验证记程序通过。真实中文输入法/候选窗、实体滚轮/触控板及拖柄手感、真实副屏与大Retina/SCK端到端待用户测试；不把setMarkedText模拟当真实IME验收。详细证据在ignored build/verification/screenshot-options/VERIFICATION.md。
+- 最终5/6/7三提交留codex/screenshot-annotate，不推送、不合并；最新App已运行供测试。原agent.md未提交差异原样保留，仅单独暂存这次追加记录。
+
+
+## 2026-10-21 截图修复轮3：提交8（画布滚轮、文字角标与双击）
+
+- 继续632e14c上的codex/screenshot-annotate，按8–11追加四提交，不建分支/推送/合并；原agent.md差异单独保留不进提交，沿用任务文件跟踪。
+- Window scrollWheel按事件位置分流，选区画布（包括field editor上方）激活工具/选中标注时转发到同一个AnnotationThicknessControl；canvas直接事件也复用该回调，无第二份调值/累积/undo逻辑。文字四角手柄按对角锚点投影比例更新8–96pt字号并预览二级数值，mouseup仅落一次既有快照，原生像素渲染不改。
+- 文字按钮用模板T字形避免textformat符号本地化成“格式”，提示/无障碍为“文字”，其余工具不改。
+- 双击单独核查：632e14c实际在AreaSelectionWindow/AnnotationCanvas已有clickCount分支，与反馈“全仓没有”不符，已在commentary说明；缺陷是工具激活时也完成。本轮明确补齐两处无工具条件、文字优先重编、进行中拖动保护，继续调用原onAction(.copy)出口。最终还会通过Controller注入会话核验合成PNG/剪贴板/关闭，不把单回调当端到端验收。
+- swift build与CoreChecks实际源码harness通过（0warning）：非数值框画布滚轮对箭头/文字/打码同步pt与undo；文字四角16→24pt且一撤销还原；无工具双击完成、文字重编、箭头激活及拖动中不完成，模板T标签正确。临时NSEvent子类首轮漏覆写hasPreciseScrollingDeltas导致探针访问空底层事件崩溃，补齐测试事件属性后通过；产品无编译错误，未改产品绕过。
+
+
+## 2026-10-21 截图修复轮3：提交9（钉图热键与保存目录）
+
+- ScreenshotSettings增pinHotkey默认⌥⌘P、saveDirectory默认~/Pictures，decodeIfPresent并schema7→8自动回写。截图页两热键录制复用原规则/录制暂停，保存目录NSOpenPanel仅选文件夹+恢复默认。三个setter对另两功能按keyCode/modifiers（忽略显示标签）拒绝冲突，加载异常配置时注册优先级避免同时触发。
+- AppDelegate独立pin HotKey实例注册/注销/暂停/换键，跟随截图总开关。会话有选区走原合成钉图出口；无选区提示先选区，不误读剪贴板；无会话读PNG/TIFF/JPEG/NSImage可解码内容，按主屏backing scale给pointSize并走原Store尺寸钳制。无图/10张上限非模态短HUD，不改钉图拖动/缩放/图像持有行为。
+- ScreenshotOutput.save接目录参数；自定义目录不存在/非目录/不可写或实际写失败回退~/Pictures；原独占同秒加序号规则保留。截图与钉图右键保存都传当前设置目录，成功HUD始终注明实际保存目录（包括回退）。HUD仅展示期间有一次性1.8秒收尾，无常驻轮询。
+- swift build（0warning）、Settings/IO/Registration源码harness通过：隔离UserDefaults v7→8保留全部原设置并回写/重载；三方冲突拒绝不改配置；实际AppDelegate+已编译HotKey实例换键旧对象释放、开关、录制暂停与handler门控、加载冲突单路注册；纯文本HUD/PNG主屏scale钉图/带标注会话钉图/10张与释放；新目录/同秒序号/删除后回退和HUD实际Pictures路径。
+- 双击独立端到端验证已通过：无工具选区内部clickCount2驱动真实Controller→合成含矩形PNG→剪贴板逐字节相同且session关闭；位置在AreaSelectionWindow.mouseDown/AnnotationCanvas.mouseDown，优先级详见提交8及最终报告。
+- 临时IO夹具首次用带/不带目录标志URL直接比较导致断言失败，改比较标准path后通过，产品目录正确；临时Hotkey harness直接临时对象调用产生weak生命周期warning，改持有delegate后最终0warning。生产未遇编译错误。所有保存测试文件已删，失败夹具仅留OS临时目录待收尾清理，不含用户数据。
+
+
+## 2026-10-21 截图修复轮3：提交10（窗口/元素候选）
+
+- 会话创建前保存CG普通层窗口的前后顺序/边界，排除桌面/系统小窗与非0层；Quartz全局→当前显示器左上pt转换支持负坐标/上下副屏。候选高亮取冻结时窗口边界，<4pt单击确认，达到阈值手选覆盖候选，已确认选区原移动/缩放/重选逻辑不改。
+- 已有AX授权时按目标窗口pid查询元素并沿父链去重构建包含层级；窗口已移动则回退冻结窗口边界，未授权直接窗口级无授权弹窗。串行后台最多一个查询和一个最新pending，100ms触发节流、单消息80ms/总查询350ms预算，generation丢旧结果；确认/关闭取消pending并使在途结果失效，不持有冻结图像。Tab/ShiftTab与悬停滚轮按同一累积步进切层级；截图设置页辅助功能状态/系统设置深链随激活刷新。
+- swift build与Core/Candidate/Async源码harness通过0warning：负/上下屏坐标、层级去重包含、Tab反向/极值、精细滚轮累积、单击/拖动阈值；真实CGWindowList普通NSWindow命中；81次快速hover仅两次查询、旧结果/关闭后回调丢弃（AX查询夹具替换，调度为生产代码）。当前系统AX已授权，真实外部应用三个点父链分别1/11/5层，未读取文字内容。
+- 真实AX检查发现Electron大量同边界父节点会超过最初24层上限、使小元素回退整窗；扩大到64层并保持350ms总预算后得到11/5级候选。测试窗口需等WindowServer提交后再取列表，首次立即取列表导致前台旧窗口命中，夹具等待300ms后通过；未改产品窗口次序规避。
+
+
+## 2026-10-21 截图修复轮3：提交11（放大镜、色值与提示卡收尾）
+
+- 新增根overlay兄弟NSView放大镜/两列提示卡，不截获鼠标、不进入renderer导出。ScreenshotGeometry统一全局→原生像素位置，冻结帧仅裁15×15 sRGB小tile（网格/中心描边），显示坐标与HEX/RGB；位置偏移/翻转/屏内钳制，框选/绘制/移框/缩放拖动隐藏、抬手恢复。只缓存小tile及像素坐标，不复制整屏；close清tile/任务，保留已关root的weak ScreenshotImage也归零。
+- Shift独按释放时切换格式，遇其他按键/修饰键组合/拖动取消切换，避免Shift+方向键/Tab误触；C逐字复制当前显示格式的色值、800ms“已复制”。live标准field editor期间两个快捷键不截获，C照常输入、组合态逻辑未改。
+- 提示卡列本应用实际支持的Tab/ShiftTab、滚轮、色值Shift/C、1/10pt方向键、无工具双击、CmdZ/ShiftCmdZ、当前pin绑定、Esc/右键；光标/选区与固定卡区域重叠时120ms淡出、离开恢复。pin设置经Controller透传当前会话/后续会话。冻结先于UI，SCK同时显式排除本进程statusBar及以上overlay/HUD/color-panel窗口；原有floating钉图及普通窗仍可入镜，无新增常驻timer。
+- 像素探针发现贴顶小tile用top-left偏移绘入bottom-left bitmap会采到第7行，改requested.maxY-clipped.maxY后四角/边缘/内部均精确，纯黑#000000/纯白#FFFFFF。补4pt确认距离用原始事件坐标、选区仍沿用整pt取整，微小无选区点击后恢复hover。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign --verify --deep --strict、git diff --check通过；全部产品/harness构建日志0warning/0error；Package.swift/Package.resolved相对632e14c无改动。Core/Settings/Registration/IO/Candidate/Async/Accessory/Options/Arrow/Redaction十套PASS，另Performance离屏大图60帧：马赛克中位3.56ms/p95 3.68ms，模糊中位6.68ms/p95 7.13ms。三点箭头、十步undo、透明marked text、二级菜单、原生分辨率/打码/区域调整/保存钉图10张及释放回归均通过。
+- 原生UI验证App用生产控件+合成冻结图：C显示已复制、鼠标进卡片区域隐藏、T按钮与工具菜单清楚；关闭箭头工具后真实双击选区空白处触发复制/close，740×440px PNG与系统剪贴板逐字节相同。另真实Controller程序事件双击合成带标注PNG并关闭session通过。双击实现位置为SelectionOverlayView.mouseDown（AreaSelectionWindow.swift）及AnnotationCanvas.mouseDown；基线实际已有clickCount，但缺工具/拖动优先级，本轮明确修正，未附和“从未有代码”的错误定位。
+- 当前外部应用真实AX边界链1/11/5级；本应用普通窗保留窗口级避免AX命中自身overlay，超时/不支持/窗口移动也安全降级。CUA纯Shift返回keyPressIncludedNoNonModifierKeys，实体滚轮/拖动此前接口不支持，所以只记NSEvent注入通过；真实中文IME、副屏/Retina实体输入、权限撤销/重启和SCK端到端仍待用户，不把合成图截图当完整屏幕采集实测。
+- 临时harness pngData抛错/可选类型与private属性误用编译错误修正；weak资源探针warning通过显式释放测试弱引用后归零。曾在Options编译期间改同一源文件触发modified during build，等源码稳定后单独重编全通过，无产品绕过。
+- 顺序同open -n .app、预热10秒、2×15秒累计CPU：main4.133/4.132%（均值4.133%），分支3.665/3.800%（均值3.733%）；74个基线源码/构建文件逐blob匹配b4362dc，先schema7主线再分支实际回写8，不并行跑编译/UI；短测未见回退。完整证据ignored build/verification/screenshot-round3/VERIFICATION.md，临时保存测试文件/目录已清。
+- 按8/9/10/11四个追加提交停在codex/screenshot-annotate，未推送/合并/main改动；最终测试App保持运行。原agent.md未提交5行差异原样保留，仅本任务追加记录独立入提交。
+
+
+## 2026-10-21 钉图修复轮4：提交12（滚轮缩放）
+
+- 继续766be91上的codex/screenshot-annotate，按12/13/14追加、不推送/合并。原agent.md未提交差异保存并原样保留，仅追加记录独立暂存；任务沿用SCREENSHOT_ANNOTATION_TASK.md。
+- 钉图view→panel滚轮直接转发，不makeKey/activate；复用ScreenshotScrollSteps的离散1格/精细delta累计10/每事件最多一步。乘1.1或其倒数，300ms静默后下次事件重置（无计时器）；修改原window frame，拖角仍用同一frame，无显示bitmap副本。
+- 按当前显示器visibleFrame与原aspect计算100pt最小宽/屏幕最大尺寸，中心锚点后钳位置；考虑content/frame差和screen backing像素对齐。AppKit会把440.00000000000006向上变441、origin半pt也取整；像素对齐并在一段滚动内携带未取整中心，避免逐事件累积漂移，边缘钳制/外部拖角尺寸变化后更新锚点。
+- swift build、WheelChecks实际源码harness通过0warning：非key面板的view→panel路径不激活、1.1及倒数、中心误差≤半pt、精细2delta×5一步/静默重置、单事件大delta仅一步、100pt与最大边界、负坐标/极长竖图、模拟拖角后的下一滚轮用新尺寸。实体滚轮/触控板仍待用户（原生自动化接口此前不支持）。
+- 初次边界探针对浮点CGRect.contains严格比较失败，容差0.001后覆盖不足1e-12边界误差；随后真实NSPanel探针暴露上述441pt向上取整与初始1pt差，已按根因修复，未放宽1.1尺寸断言。原生NSPanel位置最多半pt对齐误差写入断言，非声称亚像素窗口可定位。
+
+
+## 2026-10-21 钉图修复轮4：提交13（本地Vision与全部文字）
+
+- 每张Pin初始化后utility串行队列一次VNRecognizeTextRequest（accurate、zh-Hans/zh-Hant/en-US、usesLanguageCorrection=false、preferBackgroundProcessing=true），不阻塞orderFront。串行限制十张图并发峰值；>4096px只在worker栈临时缩图识别，窗口显示继续共享原CGImage。
+- 只保存每行最佳候选字符串、逐Character的boundingBox(for:)归一化框；缺失/空框用行框按字符数比例切分。按视觉行分组后从上到下/左到右排序，避免模糊Y比较器非传递。结果不持有VNObservation、CGImage或识别副本。
+- NSLock保护job的source/request/取消标记和completion，弱引用排队；close清source/callback并cancel当前VNRequest，迟到回调无作用；运行中框架用图在cancel返回后随autoreleasepool清理。窗口清recognizedText，与原图片生命周期一致；失败/无文字静默降级，无角标、转圈、弹窗或轮询。菜单复制改“复制图片”，加“拷贝全部文字”，autoenablesItems=false保证无结果真正禁用。
+- swift build与OCRChecks实际源码harness通过0warning：真实Vision输出三行“StatsBar OCR 12345”/“let count = 42; code_AB9”/“中文测试 繁體文字”逐字等于测试图；顺序、每字符数/归一化非空框、菜单/纯文本剪贴板正确。orderFront立即可见且OCR未回调；纯白图无文字禁用；5000×2000只生成临时4096×1638输入；关闭后ScreenshotImage弱引用和已识别结果弱引用均释放，保留旧view不留图片，取消的job不交付。
+- Vision在本机实际提供拉丁字逐字框；空格存在缺框且比例fallback与字框重叠，这是第14步命中时要优先真实字框的依据。测试图及完整框日志在ignored build/verification/screenshot-round4；本提交没有改截图/标注会话或依赖，无编译/运行错误。
+
+
+## 2026-10-21 钉图修复轮4：提交14（文字拖选与最终验证）
+
+- 新增按行/字位置的轻量选择区间；Vision归一化bottom-left框每次按当前flipped view bounds映射，背景CGImage用坐标变换保持原显示方向，缩放不存像素框/不复制底图。文字按下拖选、逆向/跨行、系统选择色半透明复合path高亮；空白清选择后走原performDrag。空格比例兜底框会压到实际字框，命中优先真实非空格字，再取最近中心，避免点O变成空格。
+- CmdC有选区纯文本/无选区原PNG，CmdA全选；Window sendEvent/performKeyEquivalent与标准responder action共用处理，nonactivating面板不依赖App激活。右键“复制图片”始终原图，新增“拷所选文字”，无选区/无结果禁用；保存仍为原图。正在编码旧PNG时复制文字会取消旧图片剪贴板写入，避免迟到覆盖新文本，保留原任务gate至defer，保存任务不受影响。
+- 文本鼠标I-beam与空白arrow，动态cursorRects及activeAlways mouseMoved/entered/exited保证非key悬停；SDK明确activeAlways不支持cursorUpdate组合，去掉无效组合。文字按下不把窗口自动拖走，非文字手动窗口拖动/原resizable与跨Space等参数保留。
+- 最终clean swift build、swift build -c release、scripts/build-app.sh release、codesign严格校验、git diff --check通过，产品及最终harness构建0warning/0error；Package.swift/Package.resolved不变，仅Pin相关3个源码文件与任务/agent记录改变，不改截图/标注/设置。
+- Wheel/OCR/Selection/Lifecycle/Flow实际源码harness通过：粗/精细步进与静默reset、非keyview→panel不激活、最小最大/负坐标/中心；真实Vision中英简繁/代码数字逐字匹配、逐字框/顺序/空白图禁用与图片复制、5000px临时4096px；词/繁体字/反向/跨行、CmdC/CmdA、菜单、缩放归一化贴合、原图复制保存无高亮、旧PNG竞争；原Controller钉图10张/释放、保存路径与双击PNG回归。
+- 原生CUA成功拖选count并CmdC剪贴板精确等于count；CmdA/CmdC三行混排代码逐字一致；原生滚轮窗口截图宽1200→1320px（×1.1）且高亮贴合；点击空白后CmdC为原生原图PNG字节相同；无文字图片右键两个文字项AX明确disabled。生产控件+已知合成图证据native-*.png/log，不声称已在真实截图/任意字体上达到100%准确率。
+- 生命周期扩到56张完成+10张中途取消，CGDataProvider释放回调确认每块原生像素分配释放；结果/窗口弱引用全部nil、每批NSApp.windows为0。短16张RSS仍升，扩展后暖机约110→325MiB，取消峰值后约351MiB，后3批×5稳定351MiB，表现符合框架驻留缓存，未见按张持有图/结果；测试诊断malloc pressure relief=0，产品没有该调用或强制清缓存轮询。未把RSS立即回落当已通过。
+- 大图真实OCR新增首轮文本断言未匹配，当时未打印结果，无法确认是识别误差或框架错误；不改生产代码/配置单次复测及随后连续3次均匹配（末轮无框架error日志）。保留这项不确定性，Vision准确率不能对小字/模糊图作保证；程序按最佳候选原样复制，不做二次纠错。
+- 原生窗口移位/拖角自动化尝试frame未改变；用766be91原PinnedWindow同helper对照也完全不变，说明不能将该接口算实体通过。选字拖动/滚轮本轮原生有效，与之前接口不支持区分。非激活悬停、实体触控板、移窗/拖角/跨屏/桌面仍待用户确认，程序路由及变更尺寸后的贴合已通过。
+- 首次selectAll遗漏NSResponder override导致产品编译错误，补齐后最终clean通过；临时profile helper的try放precondition autoclosure错误改先读取；临时Python转义SyntaxWarning不属于产品Swift且已结束，最终日志0warning。完整证据ignored build/verification/screenshot-round4/VERIFICATION.md。
+- 同open -n .app、预热10秒、2×15秒CPU：main3.599/4.066%（均值3.833%），本分支3.932/4.065%（均值3.999%），短测同量级、均值差0.17百分点，不声称统计严格相等。74个main基线源码/构建文件逐blob匹配b4362dc；main仅能读schema7，复制App仅隔离bundle ID/偏好域并复制同设置（只在隔离域降封套7），避免读取用户8时退默认；结束删除隔离域，原StatsBar.Settings字节SHA不变。
+- 12/13/14三个追加提交停codex/screenshot-annotate，不推送/合并/main变更；最终release App运行供用户测试。原agent.md五行未提交差异逐字保持，仅本任务追加记录独立入提交。
+
+
+## 2026-10-22 钉图修复轮5：提交15（OCR取证与定向重试）
+
+- 先只加OSLog Logger（subsystem com.example.StatsBar/category PinOCR），保留旧识别配置跑真实App两来源；来源由ScreenshotController标记capture/clipboard。常驻记录job UUID、像素/bpc/bpp/row、排队等待、perform耗时/行数、NSError domain/code/localizedDescription与原错误全文、取消和主线程deliver执行/抑制；不记录OCR文字或图片内容。
+- 定位结论为(a)：2026-10-21 23:58:32的真实StatsBar截图直钉job 8FC4BA81（828×420）在0.036313秒抛TextRecognition.CRImageReaderError/code1，原错误e5rt_execution_stream_operation_create_precompiled_compute_operation_with_options call failed/13，之后deliver=true/0行。真实深色聊天原图经Preview复制、实体钉图键的job C4589D12（1384×1248）0.408384秒/30行/deliver=true，另一真实深色图0.155秒/13行且原生右键“拷贝全部文字”启用。没有把纯色392×358返回0行当深色文字失败；也没有将正常交付误判为菜单断链。证据diagnostic-oslog.txt与framework-failure-detail.txt在ignored round5目录。
+- 修复保留默认revision3/accurate/zh-Hans、zh-Hant、en-US/无语言纠错；仅该domain且原错误含e5rt时，新建请求通过supportedComputeStageDevices选择main CPU、关闭preferBackgroundProcessing后重试一次。每次尝试独立autoreleasepool，先释放失败请求临时资源；其他错误及重试失败也永久记日志，UI照旧静默。没有为未命中(b)/(c)/(d)的情况加入反色、轮询或额外并发。初次模型编译确实约14–15秒，之后多图排队约15秒的证据保留，不声称冷启动数秒或已经复现永不返回。
+- CPU旧revision2试验虽然单图成功，却在连续请求出现同一e5rt以及系统“Unexpected attempt to load V2”日志，已废弃，产品没有旧revision2/魔数/弃用调用。单变量backgroundHint A/B两组都成功，不能宣称关闭hint单独就是根因；最终采用同识别器的新CPU请求作为错误恢复。仅在ignored测试副本注入同domain/error以走失败分支，之后对真实原图跑真实Vision得到30行；该注入不属于真实App恢复证据，修复后App实际截图回归另验。
+- 同文件mouseUp仅在正在文字拖选且extent==anchor时清掉单字残留；CmdA以及真正跨字拖选保留。Selection源码harness已验单击文字后CmdC原PNG逐字节一致、多字/反向/跨行/繁體、CmdC/CmdA、归一化高亮、原图复制保存与迟到编码竞争。OCR普通图/空白图/3轮5000px→4096临时输入通过；LifeCycle 56完成+10取消的每块CGDataProvider/文字结果/窗口弱引用全释放，RSS暖机后末三批363MiB稳定（非强制立即回落）。swift build及上述harness最终日志0warning/0error，最终clean与实际签名App/TCC回归留后续步骤。
+- 自动化发键没有触发系统Carbon全局热键，真实App两来源取证由用户实体触发；已提前汇报(a)及日志后才试修。分支保持codex/screenshot-annotate，无推送/合并。原agent.md五行未提交差异单独保留不暂存。
+
+- 提交15补充：识别到达时也刷新当前已创建右键菜单的文字项，菜单由weak引用跟踪，不另持有图片/结果，close取消tracking并清引用。原菜单只在contextMenu创建时计算enabled；读取结束前创建的菜单此前会一直保留disabled状态。源码harness先保留同一份earlyMenu（全字项disabled），等待真实Vision交付后同一对象变enabled，未重建菜单；单击CmdC、跨字拖选等同时通过0warning。原生深色Pin控件样本后台perform曾32.138秒才返回30行，说明冷模型等待仍存在，不能声称全部首张数秒；长期卡住未复现，不将其当作无限队列堵死。
+
+
+## 2026-10-22 钉图修复轮5：提交16（缩放百分比角标）
+
+- 创建时记录实际钳制后的frame.width作为100%；NSWindow.didResizeNotification统一观察滚轮setFrame与原生拖角，无需修改两条尺寸路径。宽度变化时窗口内左上8pt显示“缩放：NNN%”，深黑70%圆角底/白字，hitTest=nil，作为独立NSView子层而非原图像素；仅移动窗口/改变高度不误报。
+- 每次变化取消前一次delay及进行中的fade，重新显示，末次0.8秒后0.15秒系统淡出；Task弱引用窗口，close取消Task并移除resize observer。没有常驻计时器/轮询，复制保存仍只编码原CGImage。
+- Zoom源码harness通过初始隐藏/100基准、滚轮110%、frame模拟拖角150%、连续变化重置0.8秒、淡出与鼠标穿透、复制PNG逐字节等于原图；原生CUA悬停滚一档，窗口截图1384→1522px，角标显示110%，取证native-zoom.png。自动化真实拖角此前已确认接口不可靠，本轮不冒称物理拖角通过，Notification尺寸路径已验证。
+- 初次测试忘清剪贴板导致读到旧PNG断言失败，修测试先clear并等待新数据后通过；测试weak变量未改动警告补清引用消除。产品无对应问题，Zoom/UI/Selection最终构建日志0warning。仅钉图装饰层改动，截图/标注/设置不变；最终clean与signed App回归在提交17统一执行。
+
+
+## 2026-10-22 钉图修复轮5：提交17（自签身份、最终OCR修正与验收）
+
+- scripts/build-app.sh仅在原构建步骤之前查找keychain的R2-Tools Dev（用find-identity得到指纹），缺失明确报错退出；原末尾签名改该指纹/--timestamp=none，其余打包流程不动。没有ad-hoc回退，无新增依赖。最终两次正式打包均Authority=R2-Tools Dev、相同certificate leaf/指定要求，strict校验通过；缺身份stub在执行Swift前退出。身份第一次切换确实使录屏/AX预检false，用户自行授权后，两次重签/重启日志均preflight=true/accessibility=true，第二次实际SCK截图成功，无删除TCC项或再次授权。
+- 后续真实多图压力测试推翻上面提交15记录中的“新CPU请求重试足够”以及中间“只用revision2足够”的结论：同一真实App里第一图成功，随后4图继续E5RT13（actual-five-oslog.txt）。以上尝试均已从产品移除；不能用合成图或单张成功代替真实App结论。提交15最终实现为每job单独Vision进程，父进程utility队列最多2并发，子进程20秒alarm期限、关窗立即终止；通过同一签名可执行文件早期内部worker入口，先于NSApplication/monitor创建，无额外可执行资源/依赖/用户入口。输入临时PNG走pipe、不落盘，结果只含字符串与归一化框；临时4096缩图在等worker之前释放。Pipe防SIGPIPE，输出读完再wait避免管道满死锁，失败/超时/交付始终记日志。
+- macOS27每个全新worker从首请求统一用supported revision2，避开default3冷启动E5RT配置与14–32秒延迟；其他OS保留默认。accurate/中英简繁/无语言纠错、原逐字框和排序算法不变，仅移动到worker。框架内部E5RT确切故障原因无法从公开错误进一步确认，独立进程是连续真实样本验证的规避，不把它说成已证实Apple内部根因。没命中暗图0行(b)，所以不加反色。
+- 最终真实R2签名App经原Controller剪贴板pin连续五张真实深色/白底文档/大UI图，32/22/6/130/31行，整批3.77秒内交付，无error；用户原始深色失败图为其中第一张。第二次重签后的实际SCK冻结真实深色聊天→原生框选/点钉图，source=capture job96CF1F05（1450×190px）0.294175秒/3行/交付；原生拖选CmdC精确“StatsBar”，原生滚轮1450→1596px显示110%且高亮贴合。证据isolation-actual-five-oslog.txt/isolation-capture-oslog.txt与isolation-real-capture-*.png/txt，不再只用合成图；临时诊断驱动源码已恢复，最终正常App strings没有任何--verify-*入口/菜单。
+- 最终clean swift build 15.97秒、release28.86秒、正常scripts/build-app.sh release两次、codesign严格校验、git diff --check通过；最终OCR/Selection/Lifecycle/Zoom/Flow/Deadline源码harness构建0warning/0error，Package.swift/Package.resolved无diff。单击文字后CmdC原PNG字节相同、真正拖选仍文字；同一earlyMenu识别后变enabled、无字图禁用；5000→4096临时图与中英简繁/代码数字；归一化选择缩放、原PNG不含角标、两尺寸通知及0.8秒重置/淡出；保存目录/回退/同秒命名、标注合成pin、10上限/释放、双击复制均通过。
+- 最终生命周期56完成+10排队/运行中取消，原像素CGDataProvider/结果/窗口弱引用全释放，每批store/NSApp.windows空，父RSS暖机后末三批286.31/286.31/286.33MiB稳定，无遗留OCR子进程。ignored worker副本故意sleep30，关闭取消无交付，未关闭job20.15秒被SIGALRM终止、父进程空交付且timeout=true日志，验证单job不会无限堵队列；生产无故障注入/常驻timer。
+- 原生CUA实际拖角接口仍不可靠，setFrame覆盖同一resize通知链；实体拖角/跨屏/桌面及更广字体、小字准确率留用户。全局Carbon合成键未触发，因此新签名实际SCK流程使用临时启动驱动调用同一生产Controller，之后原生鼠标框选/钉图/拖选；不冒称已用实体快捷键重验。完整证据ignored build/verification/screenshot-round5/VERIFICATION.md。
+- 同R2签名/同配置/同open -n方式CPU对比，首轮预热10秒main均值4.066%、分支6.498%，未把偏高样本删掉（idle-first-*.json）；取样主线程主要wait、既有GPU/采样线程，无OCR job/子进程。换序并两者都预热30秒/2×15秒复测，main 4.199/4.132%（均值4.166%），分支3.932/3.999%（均值3.966%），未复现持续回退；首次差异的具体环境原因未确认，不声称统计严格一致。隔离设置域清理，原用户StatsBar.Settings字节SHA不变，最终正常release App重启供测试。
+- 15/16/17三追加提交停codex/screenshot-annotate，不推送不合并不改main；原agent.md五行未提交差异规范化patch逐字一致，仅本任务追加记录独立暂存。

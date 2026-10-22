@@ -10,6 +10,12 @@ ICON_SOURCE="$ROOT_DIR/Resources/icon001.png"
 ICONSET_DIR="$ROOT_DIR/build/AppIcon.iconset"
 ICON_OUTPUT="$CONTENTS_DIR/Resources/AppIcon.icns"
 
+SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk '$0 ~ /"R2-Tools Dev"$/ { print $2; exit }')"
+if [[ -z "$SIGNING_IDENTITY" ]]; then
+    echo 'Error: code signing identity "R2-Tools Dev" was not found in the keychain.' >&2
+    exit 1
+fi
+
 cd "$ROOT_DIR"
 swift build -c "$CONFIGURATION"
 
@@ -36,5 +42,5 @@ cp "$ICON_SOURCE" "$ICONSET_DIR/icon_512x512@2x.png"
 iconutil -c icns "$ICONSET_DIR" -o "$ICON_OUTPUT"
 rm -rf "$ICONSET_DIR"
 
-codesign --force --deep --sign - "$APP_DIR"
+codesign --force --deep --sign "$SIGNING_IDENTITY" --timestamp=none "$APP_DIR"
 echo "$APP_DIR"

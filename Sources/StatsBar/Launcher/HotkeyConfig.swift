@@ -21,6 +21,12 @@ struct HotkeyConfig: Codable, Equatable {
         displayString: "⌥⌘A"
     )
 
+    static let pinDefault = HotkeyConfig(
+        keyCode: UInt32(kVK_ANSI_P),
+        carbonModifiers: UInt32(optionKey) | UInt32(cmdKey),
+        displayString: "⌥⌘P"
+    )
+
     func matches(_ other: HotkeyConfig) -> Bool {
         keyCode == other.keyCode && carbonModifiers == other.carbonModifiers
     }
