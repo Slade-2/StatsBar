@@ -65,7 +65,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         tokenUsage.$snapshot
             .sink { [weak self] snapshot in
-                self?.updateTokensStatusItem(with: Int64(snapshot.today.total.counts.total))
+                self?.updateTokensStatusItem(using: snapshot)
             }
             .store(in: &cancellables)
 
@@ -142,7 +142,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItems[metric] = statusItem
         }
         if showsTokensItem {
-            tokensStatusItem = makeTokensStatusItem()
+            tokensStatusItem = makeTokensStatusItem(spacing: settings.iconSpacing)
             if let button = tokensStatusItem?.button {
                 button.toolTip = "StatsBar Tokens 用量"
             }
@@ -154,7 +154,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         )
         previousShowsTokensItem = showsTokensItem
         updateStatusItems(with: monitor.metrics)
-        updateTokensStatusItem(with: Int64(tokenUsage.snapshot.today.total.counts.total))
+        updateTokensStatusItem(using: tokenUsage.snapshot)
     }
 
     private func makeStatusItem(
@@ -181,9 +181,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return statusItem
     }
 
-    private func makeTokensStatusItem() -> NSStatusItem {
+    private func makeTokensStatusItem(spacing: Double) -> NSStatusItem {
         let statusItem = NSStatusBar.system.statusItem(
-            withLength: tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
+            withLength: tokensStatusLength(spacing: spacing)
         )
         guard let button = statusItem.button else { return statusItem }
         button.target = self
@@ -499,21 +499,25 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
-    private func updateTokensStatusItem(with total: Int64) {
+    private func updateTokensStatusItem(using snapshot: TokenUsageSnapshot) {
         guard let statusItem = tokensStatusItem,
               let button = statusItem.button else { return }
+        let total = Int64(snapshot.today.total.counts.total)
         let value = TokenFormatting.compactStatusTokens(total)
-        let key = value
+        let key = "\(value)|\(snapshot.isAlerting)"
         if tokenStatusImageKey != key || tokenStatusImage == nil {
             let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            let color = snapshot.isAlerting
+                ? NSColor(srgbRed: 1, green: 69 / 255, blue: 58 / 255, alpha: 1)
+                : NSColor(DashboardTheme.tokens)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.black
+                .foregroundColor: color
             ]
             let text = "Σ \(value)" as NSString
             let textSize = text.size(withAttributes: attributes)
             let size = NSSize(width: ceil(textSize.width), height: 16)
-            tokenStatusImage = templateImage(size: size) { _ in
+            tokenStatusImage = statusBitmap(size: size, isTemplate: false) { _ in
                 text.draw(
                     at: NSPoint(x: 0, y: (size.height - textSize.height) / 2),
                     withAttributes: attributes
@@ -525,8 +529,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard let image = tokenStatusImage else { return }
         button.image = image
-        let length = tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
-        if abs(statusItem.length - length) > 0.5 {
+        let length = tokensStatusLength(spacing: previousLayout?.spacing ?? settingsStore.settings.iconSpacing)
+        if statusItem.length != length {
             statusItem.length = length
         }
         button.toolTip = "Tokens 今日 \(TokenFormatting.tokens(total))"
@@ -577,7 +581,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
             )
 
-            return templateImage(size: imageSize) { _ in
+            return statusBitmap(size: imageSize) { _ in
                 symbol?.draw(
                     in: NSRect(
                         x: 0,
@@ -659,7 +663,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         }
 
-        return templateImage(size: imageSize) { _ in
+        return statusBitmap(size: imageSize) { _ in
             symbol?.draw(
                 in: NSRect(
                     x: 0,
@@ -701,8 +705,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return image
     }
 
-    private func templateImage(
+    private func statusBitmap(
         size: NSSize,
+        isTemplate: Bool = true,
         drawingHandler: @escaping (NSRect) -> Bool
     ) -> NSImage {
         let scale = NSScreen.main?.backingScaleFactor ?? 2
@@ -731,7 +736,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         let image = NSImage(size: size)
         image.addRepresentation(representation)
-        image.isTemplate = true
+        image.isTemplate = isTemplate
         return image
     }
 

@@ -140,8 +140,8 @@ struct DashboardTokensCard: View {
         let deepseek = today.totals(for: .deepseek).counts
         let gpt = today.totals(for: .gpt).counts
         let other = today.totals(for: .other).counts
-        let gptQuotaSuffix = snapshot.rateLimit?.primary.map { primary in
-            "额度剩 \(TokenFormatting.usedPercent(100 - min(max(primary.usedPercent, 0), 100)))"
+        let gptQuotaSuffix = snapshot.rateLimit?.primaryRemainingPercent.map { remaining in
+            "额度剩 \(TokenFormatting.usedPercent(remaining))"
         }
         let costText = today.total.estimatedCost.map { "≈ " + TokenFormatting.cost($0) } ?? "—"
 

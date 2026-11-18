@@ -69,13 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.pinHotKey?.isPaused = recording
                 }
             }
-        tokenUsageStore.applyEnabled(settingsStore.settings.tokenUsageEnabled)
         tokenSettingsCancellable = settingsStore.$settings
-            .map(\.tokenUsageEnabled)
-            .removeDuplicates()
-            .sink { [weak self] enabled in
+            .sink { [weak self] settings in
                 MainActor.assumeIsolated {
-                    self?.tokenUsageStore.applyEnabled(enabled)
+                    self?.tokenUsageStore.applySettings(settings)
                 }
             }
         monitor.start()
