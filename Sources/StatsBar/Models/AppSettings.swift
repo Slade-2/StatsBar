@@ -255,6 +255,9 @@ struct ScreenshotSettings: Codable, Equatable {
 }
 
 struct AppSettings: Codable, Equatable {
+    static let tokenUsageQuotaAlertThresholdRange = 5...50
+    static let defaultTokenUsageQuotaAlertThreshold = 20
+
     var enabledMetrics = Set(MonitorMetric.allCases)
     var iconSpacing = 0.0
     var historyTimeRange = HistoryTimeRange.tenMinutes
@@ -266,6 +269,8 @@ struct AppSettings: Codable, Equatable {
     var screenshot = ScreenshotSettings()
     var tokenUsageEnabled = true
     var showTokensStatusItem = true
+    var tokenUsageAlertsEnabled = true
+    var tokenUsageQuotaAlertThreshold = Self.defaultTokenUsageQuotaAlertThreshold
 
     init() {}
 
@@ -281,6 +286,8 @@ struct AppSettings: Codable, Equatable {
         case screenshot
         case tokenUsageEnabled
         case showTokensStatusItem
+        case tokenUsageAlertsEnabled
+        case tokenUsageQuotaAlertThreshold
     }
 
     init(from decoder: Decoder) throws {
@@ -329,6 +336,14 @@ struct AppSettings: Codable, Equatable {
             Bool.self,
             forKey: .showTokensStatusItem
         ) ?? true
+        tokenUsageAlertsEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .tokenUsageAlertsEnabled
+        ) ?? true
+        tokenUsageQuotaAlertThreshold = try container.decodeIfPresent(
+            Int.self,
+            forKey: .tokenUsageQuotaAlertThreshold
+        ) ?? Self.defaultTokenUsageQuotaAlertThreshold
     }
 
     var orderedEnabledMetrics: [MonitorMetric] {
@@ -338,6 +353,11 @@ struct AppSettings: Codable, Equatable {
     func normalized() -> AppSettings {
         var result = self
         result.iconSpacing = min(max(result.iconSpacing, 0), 24)
+        let thresholdRange = Self.tokenUsageQuotaAlertThresholdRange
+        result.tokenUsageQuotaAlertThreshold = min(
+            max(result.tokenUsageQuotaAlertThreshold, thresholdRange.lowerBound),
+            thresholdRange.upperBound
+        )
         if result.enabledMetrics.isEmpty {
             result.enabledMetrics = [.cpu]
         }
@@ -359,7 +379,7 @@ final class SettingsStore: ObservableObject {
     @Published var isRecordingHotkey = false
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 8
+    private static let schemaVersion = 9
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",
