@@ -22,9 +22,12 @@ struct TokenPricingEntry {
 
 enum TokenPricing {
     static let entries: [TokenPricingEntry] = [
-        // OpenAI (USD / 1M tokens, supplied pricing checked 2026-10-11).
+        // OpenAI (USD / 1M tokens, supplied pricing checked 2026-11-18).
         // Short-context standard tier only: >272K input premiums and
         // cache-write billing are not modeled (same estimate convention).
+        // GPT-6.2 rates from the official OpenAI API pricing page (checked 2026-11-18).
+        TokenPricingEntry(prefix: "gpt-6.2-sol", input: 2.00, cachedInput: 0.10, output: 10.00),
+        TokenPricingEntry(prefix: "gpt-6.2-astra", input: 8.00, cachedInput: 0.40, output: 40.00),
         TokenPricingEntry(prefix: "gpt-6.1-sol", input: 2.00, cachedInput: 0.10, output: 10.00),
         TokenPricingEntry(prefix: "gpt-6-astra", input: 10.00, cachedInput: 1.00, output: 50.00),
         TokenPricingEntry(prefix: "gpt-6-sol", input: 2.00, cachedInput: 0.20, output: 10.00),
