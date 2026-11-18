@@ -39,7 +39,7 @@
 
 ### 3.4 设置与卡片
 
-- `AppSettings` 版本化 Codable 快照存 UserDefaults，schema 现行 **v8**（v5 tokenUsageEnabled → v7 截图设置 → v8 自定义保存目录；缺键给默认值）。
+- `AppSettings` 版本化 Codable 快照存 UserDefaults，schema 现行 **v9**（v5 tokenUsageEnabled → v7 截图设置 → v8 自定义保存目录 → v9 Tokens 预警，缺键给默认值）。
 - 每弹窗卡片独立开关 + 排序（`CardPreference(id+visible)`）；每弹窗至少保留一张可见卡片；不能关闭最后一个硬件状态项。
 - 硬件四页为左右两区：左 = 卡片列表（仅可见性开关），右 = `DetailCardPreviewPane` 预览（与弹窗共用 `MetricDetailCardContent` 渲染真实卡片 + 实时指标；隐藏卡同步消失；进程卡只读缓存）；预览内拖动排序：被拖卡片跟随指针、其余卡片以 0.25s spring 让位，松手单次写回 `CardPreferences`（隐藏卡保留原槽位）。
 - 全设置页开关统一 `.toggleStyle(.switch)` 滑动样式，不用复选框。
@@ -83,6 +83,7 @@
 - 费用：`TokenUsage/TokenPricing` 前缀匹配价表（USD/1M tokens；DeepSeek 官方价 + OpenAI 官方 API 价），**扫描时按每个 delta 的事件时间戳计价**并累加进 `token_usage_daily.cost_usd`，因此 DeepSeek 现行峰谷价（峰值窗口 UTC 周一至周五 01:00-04:00 与 06:00-10:00，谷值半价）按实际时段计入；未知模型只统计 tokens、费用显示 `—`。价格表属人工维护，调价需改 `TokenPricing`（中国法定节假日未建模，假期按峰值价估算）。**GPT 5.6 系当前为促销价，至少持续到 2026-11-21；之后需切回标准价（2 倍，标准数值在 TokenPricing 注释中）**。`pricing_v2` 一次性迁移已完成（历史按新价重算）。
 - 节奏与存储：`Store/TokenUsageStore`（MainActor）负责开关门控（关闭即停扫）、启动后台首扫不阻塞、60 秒定时、打开仪表盘/Tokens 页补扫；解析在私有 utility 串行队列、结果回主线程发布快照；GPT 额度快照（最新一条 `rate_limits` + 捕获时间）JSON 存 UserDefaults `StatsBar.TokenRateLimitSnapshot`，窗口按 `windowMinutes` 标注（300=Session、10080=Weekly、43200=Monthly；本机主窗口为 Monthly）。三张 token 表在历史库 `history.db` 内（`HistoryStore` 同文件扩展：`token_usage_daily` / `token_scan_state` / `token_meta`），复用现有连接、WAL 与损坏恢复；旧库缺 `cost_usd` 列时一次性清空 token 聚合与状态、下次扫描按新口径重建（迁移已完成）。
 - UI：仪表盘 Tokens 卡（290×200、#FFD60A，排网络卡之后，功能关闭不显示；大数值=今日总量、DeepSeek/ChatGPT/其他行 + GPT 行尾「额度剩 x%」、费用估算行、近 14 天堆叠柱图 + hover）；「功能」组「Tokens 用量」页（开关、今日/7 天/30 天汇总表、GPT 额度块（有快照才显示，自绘分色进度条）、按模型明细、近 30 天柱状图、数据来源状态 + 重新扫描）；费用一律标注估算，GPT 订阅场景注明是 API 等值。
+- 状态栏用量预警（schema v9，默认开启）：`UsageAlertEvaluator` 判定任一条件触发时，Σ 与数字由主题黄 `#FFD60A` 变为 `#FF453A`。GPT 额度与仪表盘共用同一主窗口剩余百分比，低于阈值触发，达到阈值 + 2 个百分点解除，无主窗口快照时不触发。阈值默认 20%，可在 Tokens 用量页按整数调至 5–50%。今日全 provider 总量严格超过前 7 个自然日的有记录日均值的 2 倍时触发，至少需 3 个有记录日，无迟滞。关闭预警清除报警和额度迟滞状态。`TokenUsageStore` 在扫描快照和预警设置变化时用已有聚合重判，预警只改变 Tokens 状态栏颜色。
 
 ### 3.10 截图与钉图（`Sources/StatsBar/Screenshot/`）
 
@@ -154,4 +155,4 @@
 ## 9. 未决事项
 
 - GPT 5.6 系价格：促销价至少持续到 **2026-11-21**，之后 `TokenPricing` 需切回标准价（2 倍，数值在价表注释中）。
-- 想法池（未排期，不要主动推进）：GPT 额度经 codex app-server 主动查询、用量提醒、每周汇总、CSV/JSON 导出、DeepSeek 余额查询（需 API key + 联网，与本地原则冲突，已搁置）。
+- 想法池（未排期，不要主动推进）：GPT 额度经 codex app-server 主动查询、每周汇总、CSV/JSON 导出、DeepSeek 余额查询（需 API key + 联网，与本地原则冲突，已搁置）。
