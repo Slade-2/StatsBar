@@ -264,6 +264,7 @@ struct AppSettings: Codable, Equatable {
     var network = NetworkDetailSettings()
     var radialLauncher = RadialLauncherSettings()
     var screenshot = ScreenshotSettings()
+    var mouse = MouseSettings()
     var tokenUsageEnabled = true
     var showTokensStatusItem = true
 
@@ -279,6 +280,7 @@ struct AppSettings: Codable, Equatable {
         case network
         case radialLauncher
         case screenshot
+        case mouse
         case tokenUsageEnabled
         case showTokensStatusItem
     }
@@ -321,6 +323,7 @@ struct AppSettings: Codable, Equatable {
             ScreenshotSettings.self,
             forKey: .screenshot
         ) ?? ScreenshotSettings()
+        mouse = try container.decodeIfPresent(MouseSettings.self, forKey: .mouse) ?? MouseSettings()
         tokenUsageEnabled = try container.decodeIfPresent(
             Bool.self,
             forKey: .tokenUsageEnabled
@@ -359,7 +362,7 @@ final class SettingsStore: ObservableObject {
     @Published var isRecordingHotkey = false
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 8
+    private static let schemaVersion = 9
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",

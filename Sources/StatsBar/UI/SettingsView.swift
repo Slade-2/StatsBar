@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var tokenUsage: TokenUsageStore
+    let mouse: MouseController
     @ObservedObject var navigation: SettingsNavigationState
     @State private var isAddingWebItem = false
     @State private var webItemName = ""
@@ -49,6 +50,8 @@ struct SettingsView: View {
             ScreenshotSettingsView(store: store)
         case .tokens:
             TokenUsageSettingsView(store: store, tokenUsage: tokenUsage)
+        case .mouse:
+            MouseSettingsView(store: store, controller: mouse)
         case .cpu:
             cpuSettings
         case .memory:
@@ -562,6 +565,7 @@ enum SettingsSection: String, Identifiable {
     case radial
     case screenshot
     case tokens
+    case mouse
     case cpu
     case memory
     case disk
@@ -577,7 +581,7 @@ enum SettingsSection: String, Identifiable {
         .disk,
         .network
     ]
-    static let featureSections: [SettingsSection] = [.radial, .screenshot, .tokens]
+    static let featureSections: [SettingsSection] = [.radial, .screenshot, .tokens, .mouse]
     static let otherSections: [SettingsSection] = [.general]
 
     var title: String {
@@ -592,6 +596,8 @@ enum SettingsSection: String, Identifiable {
             return "截图"
         case .tokens:
             return "Tokens 用量"
+        case .mouse:
+            return "鼠标"
         case .cpu:
             return "CPU和GPU"
         case .memory:
@@ -619,6 +625,8 @@ enum SettingsSection: String, Identifiable {
             return "viewfinder"
         case .tokens:
             return "chart.bar.xaxis"
+        case .mouse:
+            return "computermouse"
         case .cpu:
             return "cpu"
         case .memory:
