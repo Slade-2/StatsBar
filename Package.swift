@@ -28,12 +28,17 @@ let package = Package(
             ]
         ),
         .target(name: "JayceMouseCore"),
+        .target(
+            name: "DockSwipeBridge",
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("IOKit")]
+        ),
         .executableTarget(
             name: "StatsBar",
             dependencies: [
                 "CSQLite",
                 "CSMC",
                 "JayceMouseCore",
+                "DockSwipeBridge",
                 .product(name: "HotKey", package: "HotKey"),
                 .product(name: "SoCMetrics", package: "swift-soc-metrics")
             ],
