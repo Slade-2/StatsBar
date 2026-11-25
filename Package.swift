@@ -43,6 +43,7 @@ let package = Package(
                 .product(name: "SoCMetrics", package: "swift-soc-metrics")
             ],
             path: "Sources/StatsBar",
+            exclude: ["Mouse/LICENSE-JayceMouse"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("IOKit")

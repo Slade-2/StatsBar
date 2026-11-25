@@ -26,6 +26,7 @@ mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$BIN_DIR/StatsBar" "$CONTENTS_DIR/MacOS/StatsBar"
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$CONTENTS_DIR/Resources/THIRD_PARTY_NOTICES.md"
+cp "$ROOT_DIR/Sources/StatsBar/Mouse/LICENSE-JayceMouse" "$CONTENTS_DIR/Resources/LICENSE-JayceMouse"
 
 rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"

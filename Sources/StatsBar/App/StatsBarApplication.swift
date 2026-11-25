@@ -18,6 +18,7 @@ enum StatsBarApplication {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitor = SystemMonitor()
     private let settingsStore = SettingsStore()
+    private let mouseController = MouseController()
     private lazy var tokenUsageStore = TokenUsageStore(historyStore: monitor.historyStore)
     private var statusItemController: StatusItemController?
     private var settingsWindowController: SettingsWindowController?
@@ -38,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindowController = SettingsWindowController(
             store: settingsStore,
             monitor: monitor,
-            tokenUsage: tokenUsageStore
+            tokenUsage: tokenUsageStore,
+            mouse: mouseController
         )
         statusItemController = StatusItemController(
             monitor: monitor,
@@ -58,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.applyScreenshot(settings)
                     self?.applyRadialLauncher(settings.radialLauncher)
+                    self?.mouseController.apply(settings.mouse)
                 }
             }
         recordingCancellable = settingsStore.$isRecordingHotkey
@@ -81,7 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.start()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        mouseController.refresh()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        mouseController.stop()
         screenshotHotKey = nil
         pinHotKey = nil
         screenshotController.closeAll()
