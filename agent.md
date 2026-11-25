@@ -8,7 +8,7 @@
 - macOS 菜单栏常驻应用，Swift Package 可执行 target，最低 macOS 14。
 - 五个独立 `NSStatusItem`：CPU/GPU（两行）、内存（压力%）、硬盘（使用率%）、网络（↑/↓ 两行速率）、Tokens（Σ + 今日总量）。
 - 左键开对应详情 Popover，右键菜单进设置/退出。
-- 设置窗口 9 页、侧边栏四组：仪表盘 / 硬件（硬件监控、CPU和GPU、内存、硬盘、网络）/ 功能（径向菜单、Tokens 用量、截图）/ 其他（通用）。
+- 设置窗口 11 页、侧边栏四组：仪表盘 / 硬件（硬件监控、CPU和GPU、内存、硬盘、网络）/ 功能（径向菜单、截图、Tokens 用量、鼠标）/ 其他（通用）。
 - `LSUIElement=true`，App Sandbox 关闭；设置窗口打开期间临时切 `.regular` 显示 Dock 图标（见 3.7）。
 - 签名：自签名证书「R2-Tools Dev」（钥匙串，2027 年 10 月到期）；`scripts/build-app.sh` 找不到该身份时报错退出，禁止 ad-hoc 回退。固定身份使录屏/辅助功能授权在重新构建后保持（见 §7）。
 
@@ -39,7 +39,7 @@
 
 ### 3.4 设置与卡片
 
-- `AppSettings` 版本化 Codable 快照存 UserDefaults，schema 现行 **v8**（v5 tokenUsageEnabled → v7 截图设置 → v8 自定义保存目录；缺键给默认值）。
+- `AppSettings` 版本化 Codable 快照存 UserDefaults，schema 现行 **v9**（v5 tokenUsageEnabled → v7 截图设置 → v8 自定义保存目录 → v9 鼠标设置；缺键给默认值）。未合并的 `codex/usage-alerts` 也使用 v9，合并该分支时需递增到 v10。
 - 每弹窗卡片独立开关 + 排序（`CardPreference(id+visible)`）；每弹窗至少保留一张可见卡片；不能关闭最后一个硬件状态项。
 - 硬件四页为左右两区：左 = 卡片列表（仅可见性开关），右 = `DetailCardPreviewPane` 预览（与弹窗共用 `MetricDetailCardContent` 渲染真实卡片 + 实时指标；隐藏卡同步消失；进程卡只读缓存）；预览内拖动排序：被拖卡片跟随指针、其余卡片以 0.25s spring 让位，松手单次写回 `CardPreferences`（隐藏卡保留原槽位）。
 - 全设置页开关统一 `.toggleStyle(.switch)` 滑动样式，不用复选框。
@@ -99,6 +99,16 @@
 - 长截图会话：utility 串行队列约 **150ms 持续捕获与匹配**，自动向下滚轮仍走 `CGEventPostToPid`（NSEvent 携带目标 windowNumber、pid 定向 hover 预热、原生 px 经 backing scale 转 Quartz 量，单次约选区高 75%）。**不判断到底、不自动结束**：无位移等待响应并重试一次，仍不动只停止自动驱动；200 次上限只限制自动发滚次数。识别到用户上滚的负位移，本会话永久暂停自动驱动，继续接受手动双向滚动；手动下滚不暂停自动驱动。未知位置不驱动，持续无匹配不提示，滚回已截内容附近可恢复拼接。自动停转与达上限分别仅一次瞬时 HUD 提示。仅用户菜单动作 / 取消 / Esc 结束；目标关闭、移动、改尺寸/离屏或捕获失败中止丢弃并 HUD 提示。
 - 长截图双向画布：灰度横向降采样保留原生像素行；向下用底部横带、向上用顶部横带作有符号 SAD 搜索，跨方向统一要求最佳误差 <8/255 且 <0.7×全局次佳，相同帧位移 0，歧义不猜、不推进锚点。首帧顶边 Y=0，CGImage 条带保存显式内容坐标（可负），维护 minY/maxY；超出顶/底才裁新行，在已截范围往复仅移动锚点，不重复追加。稀疏灰度关键帧支持远跳后滚回覆盖范围恢复；原生图仅存紧凑 strips，预览最高 320×2048px，完成一次性 mmap 合成并释放。总高 **30000px**，双向都按剩余容量截断；达上限只停自动驱动，保留会话等用户结束。保存复用现有截图目录并 HUD 告知文件名；钉图复用 PinnedWindow，满 10 张改为保存并说明；完成并复制复用 PNG 剪贴板路径；取消/中止无文件、无钉图。验证脚本与任务工件仅存忽略目录 `build/verification/scroll/`（`verify-scroll.sh`、`REPORT.md`），不入 git。
 - 保存：默认 `~/Pictures`；自定义目录（schema v8）在截图设置页选择/恢复默认，目录失效时回退 `~/Pictures` 并提示；同秒重名不覆盖。
+
+### 3.11 鼠标（`Sources/StatsBar/Mouse/`）
+
+- 上游为 `jaycenguyendev/JayceMouse`（MIT），固定使用 `a594cecdeafe1071ccc6a61edf1c633baff02643`。`Sources/JayceMouseCore/` 移植 `Models.swift`、`ButtonEngine.swift`、`ScrollMath.swift`，核心 target 仅依赖 Foundation。应用层移植 `InputEngine.swift`、`Synth.swift`、`EffectCatalog.swift`。原始许可位于 `Sources/StatsBar/Mouse/LICENSE-JayceMouse`，由 `scripts/build-app.sh` 一并复制到 `.app/Contents/Resources/LICENSE-JayceMouse`。
+- 鼠标总开关默认关闭。`MouseSettings.swift` 将 AppSettings 配置翻译为上游模型。滚动处理默认开启、平滑默认高、速度固定中档，默认沿用系统提供的滚轮方向。「反转滚动方向」存于 AppSettings v9，缺键默认为关。切换开关时同时翻转在途滑行的速度和待输出增量，沿用上游动量阶段，合成空闲时停表。连续滚动事件透传，原生修饰键随合成事件传递。滚动有独立暂停开关。侧键使用正向「启用侧键」，默认开；v9 旧暂停键仅在解码时取反，保存使用新键。
+- 系统级 tap 对全部鼠标使用同一组映射。映射依据按钮号、手势与修饰键。Quartz 3/4 取自上游 `DefaultRemaps.fiveButtons`，依次为后退和前进，两键单击默认发送对应的后退/前进快捷键，单独按住默认无动作，两键拖拽均默认触发 Spaces 与 Mission Control。上拖为 Mission Control、下拖为 App Exposé，水平拖保持上游滑动约定（右拖切到左侧 Space、左拖切到右侧 Space）。两次按键竞争时只跟踪一个拖拽。自定义快捷键由 `MouseSettingsView` 本地录制。330pt 鼠标页位于「功能」组。
+- 默认侧键拖拽由 `DragSynth.swift` 接到 `DockSwipeBridge`。7pt 启动时以主导方向锁轴，撤掉原 70pt 阈值。进度按起始显示器对应轴的逻辑尺寸归一化，纵轴向上为正。使用 SkyLight 私有 SPI `SLEventSetIOHIDEvent` 装入由 IOHIDEvent API 合成的 DockSwipe HID 载荷，经 Session tap 发送；changed 在 tap 线程每约 13ms 合并移动，停住无空帧。松开时余下位移可放入唯一一条终止帧，最后位移与进度同号为 ended，异号为 cancelled，最后一帧归一化位移乘 100 为离手速度。停用或重置时强制取消。macOS 27.2.1 已通过按钮 4 按住时的切换、弹回和 Mission Control 探针。App Exposé 取决于系统手势开关 `showAppExposeGestureEnabled`，关闭时下拖不响应。SkyLight 载荷桥不可用时结束合成请求。
+- 「拖动时固定光标」默认开，存于 v9。事件 tap 记下被接管侧键的按下坐标，越过 7pt 才回移并断开指针联动。Session tap 收到绝对坐标事件时，光标可能已更新；冻结期间若偏移就移回按下点，移动 delta 继续进入 dock-swipe，原指针事件被拦截。松手、侧键停用、tap 重置或停止时恢复指针联动；关闭固定光标会立即解除当前冻结。
+- `Synth.postKey` 在 keyUp 恢复发送前的 HID 修饰状态，防止合成 Control 等标志残留并影响下一次侧键匹配。`Synth.swift` 的 symbolic hotkey 读取、临时重绑定和启停使用私有 CGS API（`CGSGet/SetSymbolicHotKeyValue`、`CGSIs/SetSymbolicHotKeyEnabled`），继续服务于显式绑定的系统动作。
+- `MouseController` 在总开关打开时提供辅助功能授权入口，并每 2 秒复查权限。已授权才启动 tap，撤销授权、关闭或退出时停止。tap 被系统禁用会重新启用，唤醒时检测失效并重建，创建失败在设置页提示并可重试。`InputEngine` 把停用、销毁与清理事件状态都放在 tap 线程，再等待线程退出。停用和销毁须连续执行，避免关停发出的通知误把 tap 重开。`Synth.marker` 标记合成事件，`Mouse` 日志类别记录 tap 状态。
 
 ## 4. 状态栏（硬性约束，勿违反）
 
