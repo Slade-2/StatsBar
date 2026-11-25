@@ -27,11 +27,13 @@ let package = Package(
                 .linkedFramework("IOKit")
             ]
         ),
+        .target(name: "JayceMouseCore"),
         .executableTarget(
             name: "StatsBar",
             dependencies: [
                 "CSQLite",
                 "CSMC",
+                "JayceMouseCore",
                 .product(name: "HotKey", package: "HotKey"),
                 .product(name: "SoCMetrics", package: "swift-soc-metrics")
             ],
