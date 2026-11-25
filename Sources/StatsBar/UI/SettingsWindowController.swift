@@ -6,16 +6,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let store: SettingsStore
     private let monitor: SystemMonitor
     private let tokenUsage: TokenUsageStore
+    private let mouse: MouseController
     private let navigation = SettingsNavigationState()
     private var savedFrame: NSRect?
 
     private static let defaultContentSize = NSSize(width: 1160, height: 760)
     private static let minimumContentSize = NSSize(width: 920, height: 520)
 
-    init(store: SettingsStore, monitor: SystemMonitor, tokenUsage: TokenUsageStore) {
+    init(store: SettingsStore, monitor: SystemMonitor, tokenUsage: TokenUsageStore, mouse: MouseController) {
         self.store = store
         self.monitor = monitor
         self.tokenUsage = tokenUsage
+        self.mouse = mouse
         super.init(window: nil)
     }
 
@@ -66,6 +68,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 store: store,
                 monitor: monitor,
                 tokenUsage: tokenUsage,
+                mouse: mouse,
                 navigation: navigation
             )
         )
