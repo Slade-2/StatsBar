@@ -50,7 +50,8 @@ struct TokenUsageSettingsView: View {
     }
 
     private var enableSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let thresholdRange = AppSettings.tokenUsageQuotaAlertThresholdRange
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Tokens 用量监控")
                 Spacer()
@@ -72,6 +73,34 @@ struct TokenUsageSettingsView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
+            HStack {
+                Text("状态栏用量预警")
+                Spacer()
+                Toggle("状态栏用量预警", isOn: binding(\.tokenUsageAlertsEnabled))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            Text("GPT 剩余额度低于阈值，或今日用量异常升高时，状态栏 Tokens 项会变红。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            HStack {
+                Text("GPT 剩余额度阈值")
+                Spacer()
+                Text("\(store.settings.tokenUsageQuotaAlertThreshold)%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(store.settings.tokenUsageQuotaAlertThreshold) },
+                    set: { value in store.update { $0.tokenUsageQuotaAlertThreshold = Int(value) } }
+                ),
+                in: Double(thresholdRange.lowerBound)...Double(thresholdRange.upperBound),
+                step: 1
+            ) {
+                Text("GPT 剩余额度阈值")
+            }
+            .labelsHidden()
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)

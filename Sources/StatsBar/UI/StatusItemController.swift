@@ -1,5 +1,7 @@
 import AppKit
 import Combine
+import ImageIO
+import os
 import SwiftUI
 
 @MainActor
@@ -26,6 +28,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var tokenStatusImage: NSImage?
     private var tokenStatusImageKey: String?
     private var measuredTokensStatusWidth: CGFloat?
+    private var tokensWallpaper: WallpaperStrip?
+    private var tokensBackgroundBright: Bool?
+    private var wallpaperChanges: DispatchSourceFileSystemObject?
     private var outsideClickLocalMonitor: Any?
     private var outsideClickGlobalMonitor: Any?
 
@@ -50,6 +55,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         bind()
     }
 
+    deinit {
+        wallpaperChanges?.cancel()
+    }
+
     private func bind() {
         monitor.$metrics
             .sink { [weak self] metrics in
@@ -65,9 +74,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         tokenUsage.$snapshot
             .sink { [weak self] snapshot in
-                self?.updateTokensStatusItem(with: Int64(snapshot.today.total.counts.total))
+                self?.updateTokensStatusItem(using: snapshot)
             }
             .store(in: &cancellables)
+
+        bindTokensAppearance()
 
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             .sink { [weak self] _ in
@@ -142,7 +153,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItems[metric] = statusItem
         }
         if showsTokensItem {
-            tokensStatusItem = makeTokensStatusItem()
+            tokensStatusItem = makeTokensStatusItem(spacing: settings.iconSpacing)
             if let button = tokensStatusItem?.button {
                 button.toolTip = "StatsBar Tokens 用量"
             }
@@ -154,7 +165,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         )
         previousShowsTokensItem = showsTokensItem
         updateStatusItems(with: monitor.metrics)
-        updateTokensStatusItem(with: Int64(tokenUsage.snapshot.today.total.counts.total))
+        updateTokensStatusItem(using: tokenUsage.snapshot)
+        refreshTokensWallpaper()
     }
 
     private func makeStatusItem(
@@ -181,9 +193,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return statusItem
     }
 
-    private func makeTokensStatusItem() -> NSStatusItem {
+    private func makeTokensStatusItem(spacing: Double) -> NSStatusItem {
         let statusItem = NSStatusBar.system.statusItem(
-            withLength: tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
+            withLength: tokensStatusLength(spacing: spacing)
         )
         guard let button = statusItem.button else { return statusItem }
         button.target = self
@@ -499,21 +511,113 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
-    private func updateTokensStatusItem(with total: Int64) {
+    private static let darkTokenGold = NSColor(srgbRed: 138 / 255, green: 109 / 255, blue: 0, alpha: 1)
+    private static let tokensContrastLog = Logger(subsystem: "com.example.StatsBar", category: "TokensContrast")
+
+    private func bindTokensAppearance() {
+        NSApp.publisher(for: \.effectiveAppearance, options: [.new])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateTokensStatusItem(using: self.tokenUsage.snapshot)
+                self.refreshTokensWallpaper()
+            }
+            .store(in: &cancellables)
+
+        let workspace = NSWorkspace.shared
+        workspace.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshTokensWallpaper() }
+            .store(in: &cancellables)
+
+        // Watch the directory because WallpaperAgent can replace its store atomically.
+        let store = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store", isDirectory: true)
+        let descriptor = open(store.path, O_EVTONLY)
+        if descriptor >= 0 {
+            let changes = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor, eventMask: .write, queue: .main
+            )
+            changes.setEventHandler { [weak self] in self?.refreshTokensWallpaper() }
+            changes.setCancelHandler { close(descriptor) }
+            changes.resume()
+            wallpaperChanges = changes
+        }
+
+        // The store layout and timing vary across macOS versions. Recheck the public URL
+        // if no file event arrives or the URL has not caught up with the event yet.
+        Timer.publish(every: 1, tolerance: 0.2, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.refreshTokensWallpaper() }
+            .store(in: &cancellables)
+    }
+
+    private func refreshTokensWallpaper() {
+        guard tokensStatusItem != nil else { return }
+        let strip = NSScreen.screens.first.flatMap { screen in
+            NSWorkspace.shared.desktopImageURL(for: screen).flatMap { url -> WallpaperStrip? in
+                guard url.isFileURL else { return nil }
+                let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                return WallpaperStrip(url: url, screenHeight: screen.frame.height, modified: modified)
+            }
+        }
+        guard strip != tokensWallpaper else { return }
+        tokensWallpaper = strip
+        guard let strip else {
+            tokensBackgroundBright = nil
+            updateTokensStatusItem(using: tokenUsage.snapshot)
+            return
+        }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let luminance = strip.averageLuminance()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tokensWallpaper == strip else { return }
+                self.applyTokensWallpaperLuminance(luminance)
+            }
+        }
+    }
+
+    private func applyTokensWallpaperLuminance(_ luminance: Double?) {
+        if let luminance {
+            let goldContrast = WallpaperStrip.contrast(luminance, WallpaperStrip.goldLuminance)
+            let yellowContrast = WallpaperStrip.contrast(luminance, WallpaperStrip.yellowLuminance)
+            // Hold the current color only around the point where the contrasts are nearly equal.
+            if tokensBackgroundBright == nil || abs(luminance - WallpaperStrip.crossover) >= 0.005 {
+                tokensBackgroundBright = goldContrast >= yellowContrast
+            }
+            let bright = tokensBackgroundBright == true
+            let color = bright ? "#8A6D00" : "#FFD60A"
+            let contrast = bright ? goldContrast : yellowContrast
+            Self.tokensContrastLog.info("Wallpaper strip luminance \(luminance, privacy: .public), Tokens normal color \(color, privacy: .public), estimated contrast \(contrast, privacy: .public):1")
+        } else {
+            tokensBackgroundBright = nil
+        }
+        updateTokensStatusItem(using: tokenUsage.snapshot)
+    }
+
+    private func updateTokensStatusItem(using snapshot: TokenUsageSnapshot) {
         guard let statusItem = tokensStatusItem,
               let button = statusItem.button else { return }
+        let total = Int64(snapshot.today.total.counts.total)
         let value = TokenFormatting.compactStatusTokens(total)
-        let key = value
+        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let backgroundBright = tokensBackgroundBright ?? !isDark
+        let key = "\(value)|\(snapshot.isAlerting)|\(isDark)|\(backgroundBright)"
         if tokenStatusImageKey != key || tokenStatusImage == nil {
             let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            let color = snapshot.isAlerting
+                ? NSColor(srgbRed: 1, green: 69 / 255, blue: 58 / 255, alpha: 1)
+                : (backgroundBright ? Self.darkTokenGold : NSColor(DashboardTheme.tokens))
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.black
+                .foregroundColor: color
             ]
             let text = "Σ \(value)" as NSString
             let textSize = text.size(withAttributes: attributes)
             let size = NSSize(width: ceil(textSize.width), height: 16)
-            tokenStatusImage = templateImage(size: size) { _ in
+            tokenStatusImage = statusBitmap(size: size, isTemplate: false) { _ in
                 text.draw(
                     at: NSPoint(x: 0, y: (size.height - textSize.height) / 2),
                     withAttributes: attributes
@@ -525,8 +629,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard let image = tokenStatusImage else { return }
         button.image = image
-        let length = tokensStatusLength(spacing: settingsStore.settings.iconSpacing)
-        if abs(statusItem.length - length) > 0.5 {
+        let length = tokensStatusLength(spacing: previousLayout?.spacing ?? settingsStore.settings.iconSpacing)
+        if statusItem.length != length {
             statusItem.length = length
         }
         button.toolTip = "Tokens 今日 \(TokenFormatting.tokens(total))"
@@ -577,7 +681,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
             )
 
-            return templateImage(size: imageSize) { _ in
+            return statusBitmap(size: imageSize) { _ in
                 symbol?.draw(
                     in: NSRect(
                         x: 0,
@@ -659,7 +763,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         }
 
-        return templateImage(size: imageSize) { _ in
+        return statusBitmap(size: imageSize) { _ in
             symbol?.draw(
                 in: NSRect(
                     x: 0,
@@ -701,8 +805,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return image
     }
 
-    private func templateImage(
+    private func statusBitmap(
         size: NSSize,
+        isTemplate: Bool = true,
         drawingHandler: @escaping (NSRect) -> Bool
     ) -> NSImage {
         let scale = NSScreen.main?.backingScaleFactor ?? 2
@@ -731,7 +836,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         let image = NSImage(size: size)
         image.addRepresentation(representation)
-        image.isTemplate = true
+        image.isTemplate = isTemplate
         return image
     }
 
@@ -871,4 +976,58 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 private struct StatusBarLayout: Equatable {
     let metrics: [MonitorMetric]
     let spacing: Double
+}
+
+private struct WallpaperStrip: Equatable {
+    let url: URL
+    let screenHeight: CGFloat
+    let modified: Date?
+
+    static let goldLuminance = luminance(red: 138, green: 109, blue: 0)
+    static let yellowLuminance = luminance(red: 255, green: 214, blue: 10)
+    static let crossover = sqrt((goldLuminance + 0.05) * (yellowLuminance + 0.05)) - 0.05
+
+    static func contrast(_ first: Double, _ second: Double) -> Double {
+        (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
+    private static func luminance(red: UInt8, green: UInt8, blue: UInt8) -> Double {
+        func linear(_ byte: UInt8) -> Double {
+            let component = Double(byte) / 255
+            return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    func averageLuminance() -> Double? {
+        guard screenHeight > 0,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 768
+              ] as CFDictionary),
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+        let rows = max(1, Int((CGFloat(image.height) * min(24 / screenHeight, 1)).rounded()))
+        let stripBounds = CGRect(x: 0, y: 0, width: image.width, height: rows)
+        guard let strip = image.cropping(to: stripBounds),
+              let context = CGContext(
+                  data: nil, width: strip.width, height: strip.height, bitsPerComponent: 8,
+                  bytesPerRow: strip.width * 4, space: sRGB,
+                  bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+              ),
+              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        context.draw(strip, in: stripBounds)
+
+        var total = 0.0
+        for row in 0..<strip.height {
+            for column in 0..<strip.width {
+                let offset = row * context.bytesPerRow + column * 4
+                guard bytes[offset + 3] == 255 else { return nil }
+                total += Self.luminance(red: bytes[offset], green: bytes[offset + 1], blue: bytes[offset + 2])
+            }
+        }
+        return total / Double(strip.width * strip.height)
+    }
 }

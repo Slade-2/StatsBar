@@ -174,6 +174,10 @@ struct RateLimitSnapshot: Codable, Equatable {
     var hasWindow: Bool {
         primary != nil || secondary != nil
     }
+
+    var primaryRemainingPercent: Double? {
+        primary.map { 100 - min(max($0.usedPercent, 0), 100) }
+    }
 }
 
 /// Per-file incremental parse state stored in `token_scan_state`. The snapshot
@@ -311,6 +315,7 @@ struct TokenUsageSnapshot {
     var modelsMonth: [TokenModelUsage] = []
     var stats = TokenUsageScanStats.empty
     var rateLimit: RateLimitSnapshot?
+    var isAlerting = false
 
     static let empty = TokenUsageSnapshot()
 

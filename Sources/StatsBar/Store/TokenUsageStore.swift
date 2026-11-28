@@ -22,6 +22,9 @@ final class TokenUsageStore: ObservableObject {
     private let defaults: UserDefaults
     private var timer: DispatchSourceTimer?
     private var scanPending = false
+    private var alertsEnabled = false
+    private var quotaAlertThreshold = AppSettings.defaultTokenUsageQuotaAlertThreshold
+    private var isQuotaAlerting = false
 
     init(
         historyStore: HistoryStore,
@@ -34,17 +37,28 @@ final class TokenUsageStore: ObservableObject {
         self.rateLimit = Self.loadRateLimit(from: defaults)
     }
 
-    /// Mirrors `AppSettings.tokenUsageEnabled`: enabling triggers a scan and
-    /// the 60 s cadence, disabling stops them.
-    func applyEnabled(_ enabled: Bool) {
-        guard enabled != isEnabled else { return }
-        isEnabled = enabled
-        if enabled {
-            refresh()
-            scanNow()
-            startTimer()
-        } else {
+    func applySettings(_ settings: AppSettings) {
+        let alertSettingsChanged = alertsEnabled != settings.tokenUsageAlertsEnabled
+            || quotaAlertThreshold != settings.tokenUsageQuotaAlertThreshold
+        alertsEnabled = settings.tokenUsageAlertsEnabled
+        quotaAlertThreshold = settings.tokenUsageQuotaAlertThreshold
+
+        if isEnabled != settings.tokenUsageEnabled {
+            isEnabled = settings.tokenUsageEnabled
+            if isEnabled {
+                refresh()
+                scanNow()
+                startTimer()
+                return
+            }
             stopTimer()
+        }
+
+        if alertSettingsChanged {
+            let isAlerting = evaluateAlert(for: snapshot)
+            if snapshot.isAlerting != isAlerting {
+                snapshot.isAlerting = isAlerting
+            }
         }
     }
 
@@ -109,7 +123,7 @@ final class TokenUsageStore: ObservableObject {
             from: calendar.date(byAdding: .day, value: -(Self.snapshotDays - 1), to: now) ?? now,
             calendar: calendar
         )
-        snapshot = TokenUsageSnapshot.build(
+        var next = TokenUsageSnapshot.build(
             dailyRows: historyStore.tokenUsageDailyRows(sinceDay: cutoff),
             activityDailyTotals: historyStore.tokenUsageDailyTotals(),
             stats: historyStore.tokenScanStats(),
@@ -117,7 +131,27 @@ final class TokenUsageStore: ObservableObject {
             now: now,
             calendar: calendar
         )
+        next.isAlerting = evaluateAlert(for: next)
+        snapshot = next
         recentSessions = historyStore.tokenSessions(limit: 300)
+    }
+
+    private func evaluateAlert(for snapshot: TokenUsageSnapshot) -> Bool {
+        var dailyTotals: [Int: Int64] = [:]
+        for (offset, day) in snapshot.days14.suffix(8).reversed().enumerated()
+            where !day.totalsByGroup.isEmpty {
+            dailyTotals[-offset] = Int64(day.total)
+        }
+
+        let state = UsageAlertEvaluator.evaluate(
+            remainingQuotaPercent: snapshot.rateLimit?.primaryRemainingPercent,
+            dailyTotals: dailyTotals,
+            quotaThreshold: quotaAlertThreshold,
+            isEnabled: alertsEnabled,
+            wasQuotaAlerting: isQuotaAlerting
+        )
+        isQuotaAlerting = state.isQuotaAlerting
+        return state.isAlerting
     }
 
     private func startTimer() {
