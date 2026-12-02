@@ -132,6 +132,7 @@
 - 内容 = 共享实时指标卡组件 `UI/MetricCards.swift`（与仪表盘同一批卡）+ 详情卡（逐核心、内存分类、Top10、IP 信息等，目录见 `DetailCards`）。Popover 按需创建/释放，图表只在弹窗打开时创建（四个 Charts 常驻曾致 170MB）。
 - 锚点：按钮底边内侧 1pt（`NSStatusBarButton` flipped 坐标系，`.minY` 是视觉顶边）。
 - 菜单型 Picker 会破坏 transient 的外部点击关闭 → Popover 展示期间加应用内鼠标监听 + 应用失活兜底关闭。
+- 监控与 Tokens 弹窗的 window 设 `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`，否则全屏 Space 下弹窗会开在桌面 Space、看不见（2026-12-02 修复）。
 - 内存 headline = 压力% = `(wire_count + compressor_page_count) / total_pages`，`kern.memorystatus_vm_pressure_level` 覆盖；绿<60 / 橙60–80 / 红>80，3pt 颜色迟滞（`MemoryPressureBand` 为弹窗与仪表盘共享口径）；副指标为可用内存 GB。
 - CPU/GPU 圆环卡：双 110pt 圆环，弧长 = 使用率（0.5s `easeInOut` 过渡，环心文本不补间），环心三行 = 标签 / 温度 / 频率。
 

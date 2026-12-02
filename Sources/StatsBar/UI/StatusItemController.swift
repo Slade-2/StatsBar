@@ -309,7 +309,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             preferredEdge: preferredEdge(for: button)
         )
         NSApplication.shared.activate(ignoringOtherApps: true)
-        popover.contentViewController?.view.window?.makeKey()
+        if let window = popover.contentViewController?.view.window {
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            if window.level < .popUpMenu {
+                window.level = .popUpMenu
+            }
+            window.makeKey()
+        }
         installOutsideClickMonitors()
     }
 
@@ -335,7 +341,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             preferredEdge: preferredEdge(for: button)
         )
         NSApplication.shared.activate(ignoringOtherApps: true)
-        popover.contentViewController?.view.window?.makeKey()
+        if let window = popover.contentViewController?.view.window {
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            if window.level < .popUpMenu {
+                window.level = .popUpMenu
+            }
+            window.makeKey()
+        }
         installOutsideClickMonitors()
     }
 
