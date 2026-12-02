@@ -19,6 +19,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var tokensPopover: NSPopover?
     private var currentPopoverMetric: MonitorMetric?
     private var isTokensPopoverCurrent = false
+    private var isClosingPopoverExplicitly = false
+    private var deactivatedPopoverClick: (windowNumber: Int, mouseDownCount: UInt32)?
     private var cancellables = Set<AnyCancellable>()
     private var previousLayout: StatusBarLayout?
     private var previousShowsTokensItem: Bool?
@@ -286,6 +288,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         for metric: MonitorMetric,
         relativeTo button: NSStatusBarButton
     ) {
+        guard !consumeDeactivatedPopoverClick(for: button) else { return }
         if let popover = popovers[metric], popover.isShown {
             closeCurrentPopover()
             return
@@ -320,6 +323,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func toggleTokensPopover(relativeTo button: NSStatusBarButton) {
+        guard !consumeDeactivatedPopoverClick(for: button) else { return }
         if let tokensPopover, tokensPopover.isShown {
             closeCurrentPopover()
             return
@@ -364,8 +368,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: Self.outsideClickEvents
-        ) { [weak self] _ in
-            self?.closeCurrentPopover()
+        ) { [weak self] event in
+            guard let self else { return }
+            // The system menu bar can deliver the anchor press to the global monitor first.
+            if event.type == .leftMouseDown,
+               self.currentStatusItemWindow?.frame.contains(event.locationInWindow) == true {
+                return
+            }
+            self.closeCurrentPopover()
         }
     }
 
@@ -401,9 +411,26 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return currentPopoverMetric.flatMap { popovers[$0] }
     }
 
+    private var currentStatusItemWindow: NSWindow? {
+        if isTokensPopoverCurrent { return tokensStatusItem?.button?.window }
+        return currentPopoverMetric.flatMap { statusItems[$0]?.button?.window }
+    }
+
+    private func consumeDeactivatedPopoverClick(for button: NSStatusBarButton) -> Bool {
+        guard let click = deactivatedPopoverClick else { return false }
+        deactivatedPopoverClick = nil
+        return NSApp.currentEvent?.type == .leftMouseUp
+            && button.window?.windowNumber == click.windowNumber
+            && CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown) == click.mouseDownCount
+    }
+
     private func closeCurrentPopover(completion: (() -> Void)? = nil) {
         removeOutsideClickMonitors()
-        currentPopover?.performClose(nil)
+        if let currentPopover {
+            isClosingPopoverExplicitly = true
+            defer { isClosingPopoverExplicitly = false }
+            currentPopover.performClose(nil)
+        }
         completion?()
     }
 
@@ -863,7 +890,26 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.setAccessibilityValue(value)
     }
 
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        // Keep the popover shown until its anchor's toggle action can close it.
+        guard !isClosingPopoverExplicitly,
+              let event = NSApp.currentEvent,
+              event.type == .leftMouseDown,
+              let window = event.window else { return true }
+        return window !== currentStatusItemWindow
+    }
+
     func popoverDidClose(_ notification: Notification) {
+        // In a full-screen Space the anchor press can deactivate the app before the button action.
+        // Match the same physical mouse press even if it has already been released.
+        if let event = NSApp.currentEvent,
+           event.type == .appKitDefined,
+           event.subtype == .applicationDeactivated,
+           let window = currentStatusItemWindow,
+           window.frame.contains(NSEvent.mouseLocation) {
+            let mouseDownCount = CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown)
+            deactivatedPopoverClick = (window.windowNumber, mouseDownCount)
+        }
         removeOutsideClickMonitors()
         if let closedPopover = notification.object as? NSPopover,
            closedPopover === tokensPopover {
