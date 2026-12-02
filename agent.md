@@ -80,7 +80,10 @@
 - 归属与口径：相邻 `token_count` 累计值做差分，按事件 timestamp 的本地日期入 `token_usage_daily`（主键 day+provider+model，前缀 upsert 增量累加）；累计回退视为文件重置、按当前累计计入。存储口径以 token-monitor 的 tokscale 语义为准：`input` 与 `cached` 互斥、`reasoning` 是 `output` 子集不重复计，恒有 `input+cached+output==total` 且 `total` 等于日志 `total_tokens`。真实日志存在两种约定（OpenAI 系 `total=input+output` 且 input 含缓存；自定义提供方 `total=input+cache+output` 且 input 不含缓存），只能在 **delta 级**用该恒等式判别（全量 10.5k delta 零例外），事件级绝对值判别会误判；判不出时按 `cached<=input? input-cached: input` 兜底。
 - 分组：`model_provider` 优先（含 deepseek → DeepSeek，含 openai → ChatGPT 显示名），否则模型前缀兜底（deepseek*/gpt*/o*/codex*），都对不上归「其他」（计入总量、汇总与模型表单独列行；本机 MiMo 会话即落此组）。
 - 增量状态：`token_scan_state` 每文件存 offset + size/mtime + 累计快照 + provider/model + 事件数/是否有用量；稳态仅 `stat` 比对，变化文件从 offset 续读（读到文件尾，写回时重取 size/mtime 防止漏尾）；单次扫描的「日聚合 + 状态」在同一事务。文件被删除只剪枝状态、已聚合数据长期保留；Codex 把会话从 `sessions/` 移到 `archived_sessions/`（同名不同目录）时按文件名对账重挂状态，避免整文件重计。
-- 费用：`TokenUsage/TokenPricing` 前缀匹配价表（USD/1M tokens；DeepSeek 官方价 + OpenAI 官方 API 价），**扫描时按每个 delta 的事件时间戳计价**并累加进 `token_usage_daily.cost_usd`，因此 DeepSeek 现行峰谷价（峰值窗口 UTC 周一至周五 01:00-04:00 与 06:00-10:00，谷值半价）按实际时段计入；未知模型只统计 tokens、费用显示 `—`。价格表属人工维护，调价需改 `TokenPricing`（中国法定节假日未建模，假期按峰值价估算）。**GPT 5.6 系当前为促销价，至少持续到 2026-11-21；之后需切回标准价（2 倍，标准数值在 TokenPricing 注释中）**。`pricing_v2` 一次性迁移已完成（历史按新价重算）。
+- 费用：`TokenUsage/TokenPricing` 前缀匹配价表（USD/1M tokens；DeepSeek 官方价 + OpenAI 官方 API 价），**扫描时按每个 delta 的事件时间戳计价**并累加进 `token_usage_daily.cost_usd`，因此 DeepSeek 现行峰谷价（峰值窗口 UTC 周一至周五 01:00-04:00 与 06:00-10:00，谷值半价）按实际时段计入；未知模型只统计 tokens、费用显示 `—`。价格表属人工维护，调价需改 `TokenPricing`（中国法定节假日未建模，假期按峰值价估算）。`pricing_v2` 一次性迁移已完成（历史按新价重算）。
+- GPT-5.6 标准价：促销于 2026-11-30 结束，标准价于 2026-12-01 经官方页核验：Sol 5.00/0.50/30.00、Terra 2.00/0.20/12.00、Luna 0.20/0.02/1.20（输入/缓存输入/输出，USD/1M tokens）；此前“标准价 = 2 倍促销价”的说法已被证伪，勿用。
+- `pricing_v3` 是一次性原地重算，只更新 GPT-5.6 daily 行的 `cost_usd`，不删表。清表重建方案已弃用：扫描器忽略 200 个 `.jsonl.zst` 日志，只能重建约 225,310,109 / 2,604,991,706 tokens。
+- 已知限制：扫描器只读普通 `.jsonl`，`.zst` 压缩日志不在扫描范围；手动重扫（`rescanAll`）只重建普通日志覆盖部分，勿在真实库上手动重扫。
 - 节奏与存储：`Store/TokenUsageStore`（MainActor）负责开关门控（关闭即停扫）、启动后台首扫不阻塞、60 秒定时、打开仪表盘/Tokens 页补扫；解析在私有 utility 串行队列、结果回主线程发布快照；GPT 额度快照（最新一条 `rate_limits` + 捕获时间）JSON 存 UserDefaults `StatsBar.TokenRateLimitSnapshot`，窗口按 `windowMinutes` 标注（300=Session、10080=Weekly、43200=Monthly；本机主窗口为 Monthly）。三张 token 表在历史库 `history.db` 内（`HistoryStore` 同文件扩展：`token_usage_daily` / `token_scan_state` / `token_meta`），复用现有连接、WAL 与损坏恢复；旧库缺 `cost_usd` 列时一次性清空 token 聚合与状态、下次扫描按新口径重建（迁移已完成）。
 - UI：仪表盘 Tokens 卡（290×200、#FFD60A，排网络卡之后，功能关闭不显示；大数值=今日总量、DeepSeek/ChatGPT/其他行 + GPT 行尾「额度剩 x%」、费用估算行、近 14 天堆叠柱图 + hover）；「功能」组「Tokens 用量」页（开关、今日/7 天/30 天汇总表、GPT 额度块（有快照才显示，自绘分色进度条）、按模型明细、近 30 天柱状图、数据来源状态 + 重新扫描）；费用一律标注估算，GPT 订阅场景注明是 API 等值。
 - 状态栏用量预警（schema v10 含鼠标配置，预警默认开启）：`UsageAlertEvaluator` 判定任一条件触发时，Σ 与数字固定为 `#FF453A`。GPT 额度与仪表盘共用同一主窗口剩余百分比，低于阈值触发，达到阈值 + 2 个百分点解除，无主窗口快照时不触发。阈值默认 20%，可在 Tokens 用量页按整数调至 5–50%。今日全 provider 总量严格超过前 7 个自然日的有记录日均值的 2 倍时触发，至少需 3 个有记录日，无迟滞。关闭预警清除报警和额度迟滞状态。`TokenUsageStore` 在扫描快照和预警设置变化时用已有聚合重判，预警只改变 Tokens 状态栏颜色。
@@ -166,5 +169,5 @@
 
 ## 9. 未决事项
 
-- GPT 5.6 系价格：促销价至少持续到 **2026-11-21**，之后 `TokenPricing` 需切回标准价（2 倍，数值在价表注释中）。
+- GPT-5.6 标准价与 `pricing_v3` 原地重算已完成验证和记录（见 §3.9）。
 - 想法池（未排期，不要主动推进）：GPT 额度经 codex app-server 主动查询、每周汇总、CSV/JSON 导出、DeepSeek 余额查询（需 API key + 联网，与本地原则冲突，已搁置）。
