@@ -38,7 +38,6 @@ enum TokenPricing {
         // Standard input/cached/output: Sol 5.00/0.50/30.00, Terra 2.00/0.20/12.00,
         // Luna 0.20/0.02/1.20. The bare gpt-5.6 alias uses Sol pricing.
         // Do not use the previous 2x estimates; the official page disproved them.
-        // The official page disproved those estimates.
         // Use short-context rates for all estimates, omitting >272K input
         // premiums and cache-write billing.
         TokenPricingEntry(prefix: "gpt-5.6-sol", input: 5.00, cachedInput: 0.50, output: 30.00),
