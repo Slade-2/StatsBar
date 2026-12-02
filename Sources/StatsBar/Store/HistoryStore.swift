@@ -517,7 +517,7 @@ final class HistoryStore: ObservableObject {
         )
         try createTokenSchema()
         try migrateTokenPricingV2()
-        try migrateTokenPricingV3()
+        migrateTokenPricingV3()
     }
 
     private func createTokenSchema() throws {
@@ -605,15 +605,51 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    /// Rebuild scan-time costs once using GPT-5.6 standard pricing.
-    private func migrateTokenPricingV3() throws {
-        try performTransaction {
-            if tokenMetaValueLocked("pricing_v3") != "1" {
-                try execute("DELETE FROM token_usage_daily;")
-                try execute("DELETE FROM token_scan_state;")
-                try execute("DELETE FROM token_sessions;")
+    /// Reprice stored GPT-5.6 usage without replaying session logs.
+    private func migrateTokenPricingV3() {
+        do {
+            try performTransaction {
+                guard tokenMetaValueLocked("pricing_v3") != "1" else { return }
+
+                let prefixes = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6"]
+                guard let models = try prepare("SELECT DISTINCT model FROM token_usage_daily;") else {
+                    throw currentError()
+                }
+                defer { sqlite3_finalize(models) }
+
+                var prices: [(model: String, entry: TokenPricingEntry)] = []
+                var result = sqlite3_step(models)
+                while result == SQLITE_ROW {
+                    if let model = textColumn(models, 0),
+                       let entry = TokenPricing.entry(for: model),
+                       prefixes.contains(entry.prefix) {
+                        prices.append((model, entry))
+                    }
+                    result = sqlite3_step(models)
+                }
+                guard result == SQLITE_DONE else { throw currentError() }
+
+                // GPT-5.6 rates are flat, so daily totals can be priced directly.
+                let sql = """
+                UPDATE token_usage_daily
+                SET cost_usd = input / 1000000.0 * ?1 + cached / 1000000.0 * ?2 + output / 1000000.0 * ?3
+                WHERE model = ?4;
+                """
+                guard let update = try prepare(sql) else { throw currentError() }
+                defer { sqlite3_finalize(update) }
+                for (model, entry) in prices {
+                    sqlite3_reset(update)
+                    sqlite3_bind_double(update, 1, entry.input)
+                    sqlite3_bind_double(update, 2, entry.cachedInput)
+                    sqlite3_bind_double(update, 3, entry.output)
+                    bindText(model, at: 4, in: update)
+                    guard sqlite3_step(update) == SQLITE_DONE else { throw currentError() }
+                }
                 try setTokenMeta("pricing_v3", value: "1")
             }
+        } catch {
+            // Keep the rolled-back history available and retry on the next open.
+            NSLog("StatsBar: GPT-5.6 pricing migration failed: %@", String(describing: error))
         }
     }
 
