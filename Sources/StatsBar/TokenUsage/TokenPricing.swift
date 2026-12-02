@@ -37,7 +37,7 @@ enum TokenPricing {
         // wording was removed, with no new expiration date listed.
         // Standard input/cached/output: Sol 5.00/0.50/30.00, Terra 2.00/0.20/12.00,
         // Luna 0.20/0.02/1.20. The bare gpt-5.6 alias uses Sol pricing.
-        // Do not use the previous 2x estimates (e.g. Sol 8/0.8/40).
+        // Do not use the previous 2x estimates; the official page disproved them.
         // The official page disproved those estimates.
         // Use short-context rates for all estimates, omitting >272K input
         // premiums and cache-write billing.
