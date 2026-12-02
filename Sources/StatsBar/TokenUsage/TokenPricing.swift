@@ -33,13 +33,18 @@ enum TokenPricing {
         TokenPricingEntry(prefix: "gpt-6-sol", input: 2.00, cachedInput: 0.20, output: 10.00),
         TokenPricingEntry(prefix: "gpt-6-luna", input: 0.10, cachedInput: 0.01, output: 0.50),
         TokenPricingEntry(prefix: "gpt-6", input: 2.00, cachedInput: 0.20, output: 10.00),
-        // 5.6 promotion lasts at least through 2026-11-21; review at expiry.
-        // Standard input/cached/output: Sol 8.00/0.80/40.00,
-        // Terra 4.00/0.40/24.00, Luna 0.40/0.04/2.40; bare 5.6 = Sol.
-        TokenPricingEntry(prefix: "gpt-5.6-sol", input: 4.00, cachedInput: 0.40, output: 20.00),
+        // Checked OpenAI's official pricing on 2026-12-01: GPT-5.6 promotion
+        // wording was removed, with no new expiration date listed.
+        // Standard input/cached/output: Sol 5.00/0.50/30.00, Terra 2.00/0.20/12.00,
+        // Luna 0.20/0.02/1.20. The bare gpt-5.6 alias uses Sol pricing.
+        // Do not use the previous 2x estimates (e.g. Sol 8/0.8/40).
+        // The official page disproved those estimates.
+        // Use short-context rates for all estimates, omitting >272K input
+        // premiums and cache-write billing.
+        TokenPricingEntry(prefix: "gpt-5.6-sol", input: 5.00, cachedInput: 0.50, output: 30.00),
         TokenPricingEntry(prefix: "gpt-5.6-terra", input: 2.00, cachedInput: 0.20, output: 12.00),
         TokenPricingEntry(prefix: "gpt-5.6-luna", input: 0.20, cachedInput: 0.02, output: 1.20),
-        TokenPricingEntry(prefix: "gpt-5.6", input: 4.00, cachedInput: 0.40, output: 20.00),
+        TokenPricingEntry(prefix: "gpt-5.6", input: 5.00, cachedInput: 0.50, output: 30.00),
         TokenPricingEntry(prefix: "gpt-5.5", input: 5.00, cachedInput: 0.50, output: 30.00),
         TokenPricingEntry(prefix: "gpt-5.4-mini", input: 0.75, cachedInput: 0.075, output: 4.50),
         TokenPricingEntry(prefix: "gpt-5.4-nano", input: 0.20, cachedInput: 0.02, output: 1.25),

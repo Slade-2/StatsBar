@@ -517,6 +517,7 @@ final class HistoryStore: ObservableObject {
         )
         try createTokenSchema()
         try migrateTokenPricingV2()
+        try migrateTokenPricingV3()
     }
 
     private func createTokenSchema() throws {
@@ -600,6 +601,18 @@ final class HistoryStore: ObservableObject {
                 try execute("DELETE FROM token_scan_state;")
                 try execute("DELETE FROM token_sessions;")
                 try setTokenMeta("pricing_v2", value: "1")
+            }
+        }
+    }
+
+    /// Rebuild scan-time costs once using GPT-5.6 standard pricing.
+    private func migrateTokenPricingV3() throws {
+        try performTransaction {
+            if tokenMetaValueLocked("pricing_v3") != "1" {
+                try execute("DELETE FROM token_usage_daily;")
+                try execute("DELETE FROM token_scan_state;")
+                try execute("DELETE FROM token_sessions;")
+                try setTokenMeta("pricing_v3", value: "1")
             }
         }
     }
@@ -1021,7 +1034,7 @@ extension HistoryStore {
         }
     }
 
-    /// Clears scan data; preserve the pricing migration version across rescans.
+    /// Clears scan data; preserve the pricing migration markers across rescans.
     func resetTokenUsage() {
         syncDatabaseQueue {
             guard database != nil else { return }
@@ -1029,7 +1042,7 @@ extension HistoryStore {
                 try performTransaction {
                     try execute("DELETE FROM token_usage_daily;")
                     try execute("DELETE FROM token_scan_state;")
-                    try execute("DELETE FROM token_meta WHERE key != 'pricing_v2';")
+                    try execute("DELETE FROM token_meta WHERE key NOT IN ('pricing_v2', 'pricing_v3');")
                     try execute("DELETE FROM token_sessions;")
                 }
             } catch {
