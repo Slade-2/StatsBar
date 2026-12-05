@@ -7,7 +7,11 @@ private let detailCardPreviewSpaceName = "StatsBar.DetailCardPreview"
 /// neighbour's midpoint. The committed order goes back into the same
 /// `CardPreferences` the popover renders from.
 struct DetailCardPreviewPane<Card: DetailCard, Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let visibleCards: [Card]
+    let headerTitle: String?
+    let headerSymbol: String?
+    let headerAccent: Color?
     let onCommitOrder: ([Card]) -> Void
 
     private let content: (Card) -> Content
@@ -22,32 +26,94 @@ struct DetailCardPreviewPane<Card: DetailCard, Content: View>: View {
 
     init(
         visibleCards: [Card],
+        headerTitle: String? = nil,
+        headerSymbol: String? = nil,
+        headerAccent: Color? = nil,
         onCommitOrder: @escaping ([Card]) -> Void,
         @ViewBuilder content: @escaping (Card) -> Content
     ) {
         self.visibleCards = visibleCards
+        self.headerTitle = headerTitle
+        self.headerSymbol = headerSymbol
+        self.headerAccent = headerAccent
         self.onCommitOrder = onCommitOrder
         self.content = content
         _order = State(initialValue: visibleCards)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(order, id: \.id) { card in
-                cardRow(card)
+        VStack(alignment: .leading, spacing: 0) {
+            if let headerTitle, let headerSymbol, let headerAccent {
+                PopoverHeaderBar(
+                    title: headerTitle,
+                    symbolName: headerSymbol,
+                    accent: headerAccent
+                ) {
+                    Text("实时预览")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .recessedGlassWell(cornerRadius: GlassRadius.pill)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(order, id: \.id) { card in
+                    cardRow(card)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, headerTitle == nil ? 14 : 4)
+            .padding(.bottom, 12)
+            .coordinateSpace(.named(detailCardPreviewSpaceName))
+
+            if headerTitle != nil {
+                VStack(spacing: 0) {
+                    GlassSectionDivider()
+                        .padding(.horizontal, 14)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(GlassPalette.memoryAccent(for: colorScheme))
+                            .frame(width: 6, height: 6)
+                        Text("每秒实时刷新")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                        Image(systemName: "power")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
             }
         }
-        .padding(14)
         .frame(width: 330, alignment: .leading)
-        .coordinateSpace(.named(detailCardPreviewSpaceName))
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+        .background(alignment: .top) {
+            if let headerAccent {
+                LinearGradient(
+                    colors: [
+                        headerAccent.opacity(colorScheme == .dark ? 0.11 : 0.07),
+                        headerAccent.opacity(0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 84)
+            }
         }
+        .clipShape(RoundedRectangle(cornerRadius: GlassRadius.popover, style: .continuous))
+        .liquidGlassChrome(
+            in: RoundedRectangle(cornerRadius: GlassRadius.popover, style: .continuous),
+            style: .regular,
+            shadowRadius: 16
+        )
         .onChange(of: visibleCards) { _, newValue in
             guard draggingCardID == nil else { return }
             order = newValue
@@ -68,24 +134,31 @@ struct DetailCardPreviewPane<Card: DetailCard, Content: View>: View {
     }
 
     private func cardRow(_ card: Card) -> some View {
-        content(card)
+        let isDragging = draggingCardID == card.rawValue
+        return content(card)
             .frame(height: draggingCardID == nil ? nil : dragFrames[card.rawValue]?.height)
-            .scaleEffect(draggingCardID == card.rawValue ? 1.01 : 1)
+            .scaleEffect(isDragging ? 1.02 : 1)
+            .overlay {
+                if isDragging {
+                    RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1.5)
+                }
+            }
             .shadow(
-                color: .black.opacity(draggingCardID == card.rawValue ? 0.28 : 0),
-                radius: 8,
-                y: 3
+                color: .black.opacity(isDragging ? 0.30 : 0),
+                radius: 12,
+                y: 5
             )
             .offset(y: dragOffset(for: card))
             // The dragged row jumps to its new layout slot with an equal and
             // opposite offset; only its pointer translation remains visible.
             .transaction { transaction in
-                if draggingCardID == card.rawValue {
+                if isDragging {
                     transaction.animation = nil
                 }
             }
             .background(cardFrameReporter(for: card))
-            .zIndex(draggingCardID == card.rawValue ? 1 : 0)
+            .zIndex(isDragging ? 1 : 0)
             .gesture(reorderGesture(for: card))
             .help("按住上下拖动调整弹窗顺序")
     }

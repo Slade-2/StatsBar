@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Ring preview + editor for the launcher's pinned items. Uses the same slice
-/// math and icon resolution as the real ring so the preview matches what the
-/// hotkey shows.
+/// Liquid Glass ring preview + side-by-side inspector for the launcher's pinned items.
+/// Uses the same slice math and icon resolution as the live floating ring so the
+/// preview matches what the hotkey shows.
 struct RadialRingEditorView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var store: SettingsStore
     let onRequestAddApplication: () -> Void
     let onRequestAddWeb: () -> Void
@@ -22,11 +23,9 @@ struct RadialRingEditorView: View {
     @State private var knownItemIDs: Set<UUID> = []
     @FocusState private var focusedURLItemID: UUID?
 
-    private let previewSize: CGFloat = 380
-    private let innerRadius: CGFloat = 80
-    private let outerRadius: CGFloat = 175
-    private let cardCornerRadius: CGFloat = 10
-    private let cardPadding: CGFloat = 12
+    private let previewSize: CGFloat = 356
+    private let innerRadius: CGFloat = 72
+    private let outerRadius: CGFloat = 160
 
     init(
         store: SettingsStore,
@@ -51,10 +50,51 @@ struct RadialRingEditorView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            ringPreview
-            editArea
+        GlassSection(
+            "固定条目",
+            footer: "在圆环中按住图标拖动可插入式重排；点选任意扇区或右侧列表可编辑名称、网址与图标。",
+            padding: 16
+        ) {
+            HStack(spacing: 8) {
+                Text("\(items.count) / \(RadialLauncherSettings.maxItemCount)")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .recessedGlassWell(cornerRadius: GlassRadius.pill)
+
+                Button {
+                    isShowingAddMenu = true
+                } label: {
+                    Label("添加", systemImage: "plus")
+                }
+                .controlSize(.small)
+                .glassActionButton(prominent: true)
+                .disabled(items.count >= RadialLauncherSettings.maxItemCount)
+                .help(
+                    items.count >= RadialLauncherSettings.maxItemCount
+                        ? "固定条目已满（最多 \(RadialLauncherSettings.maxItemCount) 项）"
+                        : "添加应用或网页"
+                )
+                .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
+                    addMenuContent
+                }
+            }
+        } content: {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 20) {
+                    ringStage
+                        .frame(width: previewSize + 24)
+                    inspectorColumn
+                        .frame(minWidth: 280, maxWidth: .infinity, alignment: .topLeading)
+                }
+
+                VStack(alignment: .leading, spacing: 18) {
+                    ringStage
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    inspectorColumn
+                }
+            }
         }
         .task {
             knownItemIDs = Set(items.map(\.id))
@@ -85,46 +125,80 @@ struct RadialRingEditorView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("固定条目")
-                .font(.system(size: 13, weight: .semibold))
-            Spacer()
-            Text("\(items.count)/\(RadialLauncherSettings.maxItemCount)")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            Button {
-                isShowingAddMenu = true
-            } label: {
-                Label("添加", systemImage: "plus")
-            }
-            .controlSize(.small)
-            .disabled(items.count >= RadialLauncherSettings.maxItemCount)
-            .help(
-                items.count >= RadialLauncherSettings.maxItemCount
-                    ? "固定条目已满"
-                    : "添加应用或网页"
-            )
-            .popover(isPresented: $isShowingAddMenu, arrowEdge: .bottom) {
-                addMenuContent
-            }
+    /// Ambient wallpaper preview backdrop behind the Liquid Glass ring so the
+    /// translucent refraction and center lens are clearly visible while editing.
+    private var ringStage: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous)
+                .fill(
+                    colorScheme == .dark
+                        ? Color(white: 0.08)
+                        : Color(red: 232 / 255, green: 236 / 255, blue: 245 / 255)
+                )
+                .overlay {
+                    RadialGradient(
+                        colors: [
+                            GlassPalette.gpuAccent(for: colorScheme)
+                                .opacity(colorScheme == .dark ? 0.28 : 0.18),
+                            Color.clear
+                        ],
+                        center: .topLeading,
+                        startRadius: 20,
+                        endRadius: 240
+                    )
+                }
+                .overlay {
+                    RadialGradient(
+                        colors: [
+                            GlassPalette.cpuAccent(for: colorScheme)
+                                .opacity(colorScheme == .dark ? 0.24 : 0.16),
+                            Color.clear
+                        ],
+                        center: .bottomTrailing,
+                        startRadius: 20,
+                        endRadius: 240
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous)
+                        .strokeBorder(GlassPalette.recessedWellStroke(for: colorScheme), lineWidth: 0.5)
+                }
+
+            ringPreview
         }
+        .frame(height: previewSize + 16)
     }
 
     private var ringPreview: some View {
         ZStack {
-            Circle()
-                .fill(Color(white: 0.1, opacity: 0.95))
-                .frame(width: outerRadius * 2, height: outerRadius * 2)
-                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                sliceView(for: item, index: index, total: items.count)
+            // Put slices, icons, and center lens INSIDE the view receiving
+            // `.liquidGlassChrome` so Liquid Glass always renders strictly behind them.
+            ZStack {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    sliceView(for: item, index: index, total: items.count)
+                }
+
+                if items.isEmpty {
+                    emptyRing
+                }
+
+                centerPreview
+                    .frame(width: innerRadius * 2, height: innerRadius * 2)
+
+                Circle()
+                    .strokeBorder(
+                        GlassPalette.specularRimGradient(for: colorScheme),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
             }
-            if items.isEmpty {
-                emptyRing
-            }
-            centerPreview
-                .frame(width: innerRadius * 2, height: innerRadius * 2)
+            .frame(width: outerRadius * 2, height: outerRadius * 2)
+            .liquidGlassChrome(
+                in: Circle(),
+                style: .regular,
+                shadowRadius: 18
+            )
         }
         .frame(width: previewSize, height: previewSize)
         .contentShape(Rectangle())
@@ -137,7 +211,6 @@ struct RadialRingEditorView: View {
             }
         }
         .simultaneousGesture(dragGesture)
-        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private func sliceView(
@@ -148,55 +221,51 @@ struct RadialRingEditorView: View {
         let math = RadialLauncherMath.getSliceMath(index: index, total: total)
         let isHovered = hoveredItemID == item.id
         let isSelected = selectedItemID == item.id
+        let accent = GlassPalette.cpuAccent(for: colorScheme)
+        let sliceShape = PieSliceShape(
+            startDegrees: math.start,
+            endDegrees: math.end,
+            innerRadius: innerRadius,
+            outerRadius: outerRadius
+        )
 
         return ZStack {
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-            .fill(isHovered ? Color.blue.opacity(0.3) : Color.clear)
-            .overlay(
-                PieSliceShape(
-                    startDegrees: math.start,
-                    endDegrees: math.end,
-                    innerRadius: innerRadius,
-                    outerRadius: outerRadius
-                )
-                .stroke(
+            sliceShape
+                .fill(
                     isHovered
-                        ? Color.blue.opacity(0.8)
-                        : (isSelected ? Color.accentColor.opacity(0.9) : Color.clear),
-                    lineWidth: 1.5
+                        ? accent.opacity(colorScheme == .dark ? 0.30 : 0.20)
+                        : (isSelected ? accent.opacity(colorScheme == .dark ? 0.16 : 0.12) : Color.clear)
                 )
-            )
-            .animation(.easeOut(duration: 0.1), value: isHovered)
-            .animation(.easeOut(duration: 0.15), value: isSelected)
+                .overlay {
+                    sliceShape
+                        .stroke(
+                            isHovered
+                                ? accent.opacity(0.85)
+                                : (isSelected ? accent.opacity(0.65) : Color.clear),
+                            lineWidth: isHovered ? 1.5 : 1.0
+                        )
+                }
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+                .animation(.easeOut(duration: 0.15), value: isSelected)
 
             let radians = math.mid * .pi / 180
             let midRadius = (innerRadius + outerRadius) / 2
+            let iconSize: CGFloat = isHovered ? 44 : 38
             LauncherIconView(
                 image: icon(for: item),
-                size: 42,
-                cornerRadius: iconCornerRadius(for: item, size: 42)
+                size: iconSize,
+                cornerRadius: iconCornerRadius(for: item, size: iconSize)
             )
             .id(iconRevisions[item.id, default: 0])
-            .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
-            .position(
-                x: previewSize / 2 + cos(radians) * midRadius,
-                y: previewSize / 2 + sin(radians) * midRadius
+            .shadow(color: .black.opacity(isHovered ? 0.38 : 0.25), radius: isHovered ? 5 : 2, y: 1)
+            .offset(
+                x: cos(radians) * midRadius,
+                y: sin(radians) * midRadius
             )
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovered)
             .allowsHitTesting(false)
         }
-        .contentShape(
-            PieSliceShape(
-                startDegrees: math.start,
-                endDegrees: math.end,
-                innerRadius: innerRadius,
-                outerRadius: outerRadius
-            )
-        )
+        .contentShape(sliceShape)
         .onTapGesture {
             selectedItemID = item.id
         }
@@ -205,65 +274,163 @@ struct RadialRingEditorView: View {
         }
     }
 
-    /// Dashed full ring shown while no items are pinned. The ring itself never
-    /// carries the add affordance; adding lives in the header button.
     private var emptyRing: some View {
         Circle()
             .stroke(
-                Color.secondary.opacity(0.7),
+                Color.secondary.opacity(0.55),
                 style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
             )
-            .frame(width: outerRadius * 2, height: outerRadius * 2)
+            .frame(width: outerRadius * 2 - 12, height: outerRadius * 2 - 12)
     }
 
     private var addMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button("添加应用") {
+            Button {
                 isShowingAddMenu = false
                 DispatchQueue.main.async {
                     onRequestAddApplication()
                 }
+            } label: {
+                Label("添加应用…", systemImage: "app.badge")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
             }
-            Button("添加网页") {
+            Button {
                 isShowingAddMenu = false
                 DispatchQueue.main.async {
                     onRequestAddWeb()
                 }
+            } label: {
+                Label("添加网页…", systemImage: "globe")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
             }
         }
-        .buttonStyle(.borderless)
-        .padding(12)
+        .buttonStyle(.plain)
+        .padding(6)
+        .frame(width: 148)
     }
 
     @ViewBuilder
     private var centerPreview: some View {
         Circle()
-            .fill(Color.black.opacity(0.85))
-            .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 1))
-            .shadow(color: .black.opacity(0.5), radius: 8)
+            .fill(
+                colorScheme == .dark
+                    ? Color.black.opacity(0.32)
+                    : Color.white.opacity(0.52)
+            )
+            .overlay {
+                Circle()
+                    .strokeBorder(
+                        GlassPalette.specularRimGradient(for: colorScheme),
+                        lineWidth: 1
+                    )
+            }
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.26 : 0.08),
+                radius: 8,
+                y: 2
+            )
             .overlay {
                 if let item = centerItem {
                     VStack(spacing: 5) {
                         LauncherIconView(
                             image: icon(for: item),
-                            size: 40,
-                            cornerRadius: iconCornerRadius(for: item, size: 40)
+                            size: 38,
+                            cornerRadius: iconCornerRadius(for: item, size: 38)
                         )
                         .id(iconRevisions[item.id, default: 0])
                         Text(item.name)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
                             .lineLimit(1)
-                            .frame(width: innerRadius * 1.6)
+                            .frame(width: innerRadius * 1.55)
                     }
                 } else if items.isEmpty {
-                    Text("点上方「+ 添加」\n新建条目")
+                    Text("点右上「+ 添加」\n新建条目")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .frame(width: innerRadius * 1.6)
+                        .frame(width: innerRadius * 1.55)
+                } else {
+                    VStack(spacing: 3) {
+                        Image(systemName: "hand.tap")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("选择条目")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+    }
+
+    private var inspectorColumn: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            editArea
+            if !items.isEmpty {
+                quickSelectList
+            }
+        }
+    }
+
+    private var quickSelectList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("条目顺序（12 点顺时针）")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 116, maximum: 180), spacing: 8)],
+                alignment: .leading,
+                spacing: 8
+            ) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    let isSelected = selectedItemID == item.id
+                    Button {
+                        selectedItemID = item.id
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 14)
+                            LauncherIconView(
+                                image: icon(for: item),
+                                size: 18,
+                                cornerRadius: iconCornerRadius(for: item, size: 18)
+                            )
+                            .id(iconRevisions[item.id, default: 0])
+                            Text(item.name)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected
+                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                : GlassPalette.recessedWellFill(for: colorScheme),
+                            in: RoundedRectangle(cornerRadius: GlassRadius.pill, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: GlassRadius.pill, style: .continuous)
+                                .strokeBorder(
+                                    isSelected
+                                        ? Color.accentColor.opacity(0.65)
+                                        : GlassPalette.recessedWellStroke(for: colorScheme),
+                                    lineWidth: isSelected ? 1 : 0.5
+                                )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private var centerItem: PinnedLaunchItem? {
@@ -320,58 +487,89 @@ struct RadialRingEditorView: View {
     @ViewBuilder
     private var editArea: some View {
         if let item = selectedItem {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     LauncherIconView(
                         image: icon(for: item),
-                        size: 26,
-                        cornerRadius: iconCornerRadius(for: item, size: 26)
+                        size: 32,
+                        cornerRadius: iconCornerRadius(for: item, size: 32)
                     )
                     .id(iconRevisions[item.id, default: 0])
 
-                    TextField("名称", text: nameBinding(for: item))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 220)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name.isEmpty ? "未命名条目" : item.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Text(isWebItem(item) ? "网页快捷方式" : "应用程序")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
 
                     Spacer()
 
-                    Button {
+                    Button(role: .destructive) {
                         remove(item)
                     } label: {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(.borderless)
-                    .help("删除")
+                    .foregroundStyle(.red)
+                    .help("删除此条目")
                 }
 
-                HStack(spacing: 8) {
-                    if case .web = item.kind {
+                GlassSectionDivider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("显示名称")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("名称", text: nameBinding(for: item))
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                if case .web = item.kind {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("网页地址")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
                         TextField("网址", text: urlBinding(for: item))
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-                            .frame(maxWidth: 280)
+                            .font(.system(size: 12))
                             .focused($focusedURLItemID, equals: item.id)
                             .onSubmit {
                                 commitURL(for: item)
                             }
+                    }
 
-                        Spacer()
-
+                    HStack(spacing: 8) {
                         Button("自定图标…") {
                             chooseCustomIcon(for: item)
                         }
+                        .controlSize(.small)
+                        .glassActionButton()
 
                         Button("恢复自动") {
                             restoreAutomaticIcon(for: item)
                         }
+                        .controlSize(.small)
+                        .glassActionButton()
                         .disabled(item.customIconName == nil)
-                    } else {
-                        Text(applicationPath(for: item))
-                            .font(.system(size: 11))
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("应用路径")
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        Text(applicationPath(for: item))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                             .truncationMode(.middle)
-                        Spacer()
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .recessedGlassWell(cornerRadius: GlassRadius.pill)
                     }
                 }
 
@@ -384,36 +582,32 @@ struct RadialRingEditorView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.red)
                 } else if item.customIconName == nil, faviconFailures.contains(item.id) {
-                    Text("未获取到图标")
+                    Text("未自动获取到站点图标，可点击「自定图标…」手动指定")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(cardPadding)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color.white.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-            }
+            .recessedGlassWell(cornerRadius: GlassRadius.control)
         } else {
-            Text("点击圆环中的条目进行编辑")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(cardPadding)
-                .background(
-                    Color.white.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                Label("条目属性", systemImage: "slider.horizontal.below.square.and.square.filled")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(items.isEmpty ? "尚未添加条目。点击右上角「+ 添加」加入常用应用或网页。" : "点击左侧圆环扇区或下方列表，即可编辑条目名称、网址与图标。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .recessedGlassWell(cornerRadius: GlassRadius.control)
         }
+    }
+
+    private func isWebItem(_ item: PinnedLaunchItem) -> Bool {
+        if case .web = item.kind { return true }
+        return false
     }
 
     private func updateHover(at point: CGPoint) {

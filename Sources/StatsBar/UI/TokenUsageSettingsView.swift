@@ -6,12 +6,13 @@ struct TokenUsageSettingsView: View {
     @ObservedObject var tokenUsage: TokenUsageStore
     @Environment(\.colorScheme) private var colorScheme
 
+    @State private var isConfirmingRescan = false
+
     private enum Layout {
-        static let cardWidth: CGFloat = 290
         static let spacing: CGFloat = 16
-        static let wrapColumns = [
+        static let summaryColumns = [
             GridItem(
-                .adaptive(minimum: cardWidth, maximum: cardWidth),
+                .adaptive(minimum: 250, maximum: 360),
                 spacing: spacing,
                 alignment: .top
             )
@@ -19,9 +20,9 @@ struct TokenUsageSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            title
-            enableSection
+        VStack(alignment: .leading, spacing: GlassSpacing.sectionGap) {
+            header
+            monitoringSection
             summarySection
             chartSection
             activitySection
@@ -33,86 +34,110 @@ struct TokenUsageSettingsView: View {
                 tokenUsage.scanNow()
             }
         }
+        .alert("确认重新全量扫描日志？", isPresented: $isConfirmingRescan) {
+            Button("取消", role: .cancel) {}
+            Button("继续扫描", role: .destructive) {
+                tokenUsage.rescanAll()
+            }
+        } message: {
+            Text("重新扫描会清空已聚合的统计记录，并仅重读普通 .jsonl 日志文件（不包含已压缩的 .zst 归档日志），可能导致历史统计总额减少。")
+        }
     }
 
     private var snapshot: TokenUsageSnapshot {
         tokenUsage.snapshot
     }
 
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Tokens 用量")
-                .font(.system(size: 22, weight: .semibold))
-            Text("统计本机 Codex 会话日志中的 DeepSeek / ChatGPT token 消耗，只读本地文件")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+    private var header: some View {
+        SettingsPageHeader(
+            title: "Tokens 用量",
+            subtitle: "统计本机 Codex 会话日志中的 DeepSeek / ChatGPT 消耗，全程只读本地文件",
+            symbolName: "chart.bar.xaxis",
+            accent: GlassPalette.tokensAccent(for: colorScheme)
+        ) {
+            Toggle(
+                "启用 Tokens 用量监控",
+                isOn: binding(\.tokenUsageEnabled)
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .help("开启或关闭 Tokens 用量监控")
         }
     }
 
-    private var enableSection: some View {
+    private var monitoringSection: some View {
         let thresholdRange = AppSettings.tokenUsageQuotaAlertThresholdRange
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Tokens 用量监控")
-                Spacer()
-                Toggle("", isOn: binding(\.tokenUsageEnabled))
+        let isEnabled = store.settings.tokenUsageEnabled
+        let alertsEnabled = store.settings.tokenUsageAlertsEnabled
+
+        return GlassSection(
+            "监控与预警",
+            footer: isEnabled
+                ? "每 60 秒增量扫描一次日志；打开本页或仪表盘时补扫一次。"
+                : "已停用：暂停增量扫描，仪表盘 Tokens 卡隐藏，下方仅保留历史统计。"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                GlassSettingRow(
+                    "在状态栏显示 Tokens 图标",
+                    subtitle: "顶部菜单栏展示今日总量，点击查看会话与额度摘要",
+                    symbolName: "menubar.rectangle",
+                    accent: GlassPalette.tokensAccent(for: colorScheme)
+                ) {
+                    Toggle("", isOn: binding(\.showTokensStatusItem))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                GlassSectionDivider()
+
+                GlassSettingRow(
+                    "状态栏用量预警",
+                    subtitle: "GPT 剩余额度低于阈值，或今日用量超过前 7 日均值 2 倍时，状态栏项变红提醒",
+                    symbolName: "exclamationmark.triangle",
+                    accent: GlassPalette.diskAccent(for: colorScheme)
+                ) {
+                    Toggle("状态栏用量预警", isOn: binding(\.tokenUsageAlertsEnabled))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("GPT 剩余额度预警阈值")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(store.settings.tokenUsageQuotaAlertThreshold)%")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .recessedGlassWell(cornerRadius: GlassRadius.pill)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(store.settings.tokenUsageQuotaAlertThreshold) },
+                            set: { value in store.update { $0.tokenUsageQuotaAlertThreshold = Int(value) } }
+                        ),
+                        in: Double(thresholdRange.lowerBound)...Double(thresholdRange.upperBound),
+                        step: 1
+                    ) {
+                        Text("GPT 剩余额度阈值")
+                    }
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                }
+                .padding(.top, 2)
+                .glassSectionDisabled(!alertsEnabled)
             }
-            Text(
-                store.settings.tokenUsageEnabled
-                    ? "每 60 秒增量扫描一次日志；打开本页或仪表盘时补扫一次。"
-                    : "已停用：暂停扫描，仪表盘 Tokens 卡隐藏。"
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            HStack {
-                Text("在状态栏显示 Tokens 图标")
-                Spacer()
-                Toggle("", isOn: binding(\.showTokensStatusItem))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-            }
-            HStack {
-                Text("状态栏用量预警")
-                Spacer()
-                Toggle("状态栏用量预警", isOn: binding(\.tokenUsageAlertsEnabled))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-            }
-            Text("GPT 剩余额度低于阈值，或今日用量异常升高时，状态栏 Tokens 项会变红。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            HStack {
-                Text("GPT 剩余额度阈值")
-                Spacer()
-                Text("\(store.settings.tokenUsageQuotaAlertThreshold)%")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            Slider(
-                value: Binding(
-                    get: { Double(store.settings.tokenUsageQuotaAlertThreshold) },
-                    set: { value in store.update { $0.tokenUsageQuotaAlertThreshold = Int(value) } }
-                ),
-                in: Double(thresholdRange.lowerBound)...Double(thresholdRange.upperBound),
-                step: 1
-            ) {
-                Text("GPT 剩余额度阈值")
-            }
-            .labelsHidden()
+            .glassSectionDisabled(!isEnabled)
         }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard()
     }
 
     private var summarySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Layout.wrapColumns, alignment: .leading, spacing: Layout.spacing) {
-                summaryCard(title: "今日", summary: snapshot.today)
-                summaryCard(title: "近 7 天", summary: snapshot.last7Days)
-                summaryCard(title: "近 30 天", summary: snapshot.last30Days)
+            LazyVGrid(columns: Layout.summaryColumns, alignment: .leading, spacing: Layout.spacing) {
+                summaryCard(title: "今日", badge: "Today", summary: snapshot.today)
+                summaryCard(title: "近 7 天", badge: "7D", summary: snapshot.last7Days)
+                summaryCard(title: "近 30 天", badge: "30D", summary: snapshot.last30Days)
             }
             Text(
                 "费用为估算：按官方 API 单价（未缓存输入 / 缓存命中输入 / 输出三档）折算；"
@@ -120,27 +145,28 @@ struct TokenUsageSettingsView: View {
             )
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
         }
     }
 
-    private func summaryCard(title: String, summary: TokenRangeSummary) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+    private func summaryCard(title: String, badge: String, summary: TokenRangeSummary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 0)
-                Text(TokenFormatting.cost(summary.total.estimatedCost))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                Text(badge)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-                    .animatedNumber(TokenFormatting.cost(summary.total.estimatedCost))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .recessedGlassWell(cornerRadius: 5)
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 let parts = TokenFormatting.tokensParts(summary.total.counts.total)
                 Text(parts.value + parts.unit)
-                    .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 27, weight: .bold).monospacedDigit())
                     .animatedNumber(parts.value + parts.unit)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -150,9 +176,7 @@ struct TokenUsageSettingsView: View {
                 Spacer(minLength: 0)
             }
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.09))
-                .frame(height: 0.5)
+            GlassSectionDivider()
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(displayedGroups(in: summary), id: \.self) { group in
@@ -161,8 +185,10 @@ struct TokenUsageSettingsView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
 
+            GlassSectionDivider()
+
             HStack {
-                Text("合计费用")
+                Text("估算费用")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Text(TokenFormatting.cost(summary.total.estimatedCost))
@@ -173,8 +199,8 @@ struct TokenUsageSettingsView: View {
             .font(.system(size: 11))
         }
         .padding(14)
-        .frame(width: Layout.cardWidth, height: 200, alignment: .topLeading)
-        .tokenUsageCard(accent: TokenUsageTheme.deepseek)
+        .frame(maxWidth: .infinity, minHeight: 204, maxHeight: 204, alignment: .topLeading)
+        .tokenUsageCard(accent: GlassPalette.tokensAccent(for: colorScheme))
     }
 
     private func summaryGroupRow(
@@ -228,7 +254,7 @@ struct TokenUsageSettingsView: View {
     }
 
     private var chartSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("近 30 天每日用量")
                     .font(.system(size: 13, weight: .semibold))
@@ -244,11 +270,11 @@ struct TokenUsageSettingsView: View {
                     TokensMonthlyBarChart(days: snapshot.days30)
                 }
             }
-            .frame(height: 160)
+            .frame(height: 168)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard(accent: TokenUsageTheme.deepseek)
+        .tokenUsageCard(accent: GlassPalette.tokensAccent(for: colorScheme))
     }
 
     private var providerLegend: some View {
@@ -273,9 +299,9 @@ struct TokenUsageSettingsView: View {
 
     private var activitySection: some View {
         let activity = snapshot.activity
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("活动")
+                Text("活动热力图")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 HStack(spacing: 4) {
@@ -287,8 +313,8 @@ struct TokenUsageSettingsView: View {
                             .animatedNumber("\(activity.streakDays)")
                         Text("天")
                     }
-                    .fontWeight(.medium)
-                    .foregroundStyle(Color.accentColor)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(GlassPalette.cpuAccent(for: colorScheme))
                 }
                 .font(.system(size: 11))
                 .monospacedDigit()
@@ -309,7 +335,7 @@ struct TokenUsageSettingsView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard(accent: Color.accentColor)
+        .tokenUsageCard(accent: GlassPalette.cpuAccent(for: colorScheme))
     }
 
     private func activityFooter(_ activity: TokenUsageActivity) -> some View {
@@ -336,7 +362,7 @@ struct TokenUsageSettingsView: View {
         HStack(spacing: 3) {
             Text("少")
             ForEach(0..<5, id: \.self) { level in
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(TokenActivityHeatmapGrid.color(for: level, colorScheme: colorScheme))
                     .frame(width: 10, height: 10)
             }
@@ -347,12 +373,27 @@ struct TokenUsageSettingsView: View {
         .fixedSize()
     }
 
+    @ViewBuilder
     private var detailSections: some View {
-        LazyVGrid(columns: Layout.wrapColumns, alignment: .leading, spacing: Layout.spacing) {
-            if let rateLimit = snapshot.rateLimit, rateLimit.hasWindow {
-                rateLimitSection(rateLimit)
+        if let rateLimit = snapshot.rateLimit, rateLimit.hasWindow {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: Layout.spacing) {
+                    rateLimitSection(rateLimit)
+                        .frame(width: 296, alignment: .topLeading)
+                    modelSection
+                        .frame(minWidth: 320, maxWidth: .infinity, alignment: .topLeading)
+                }
+
+                VStack(alignment: .leading, spacing: Layout.spacing) {
+                    rateLimitSection(rateLimit)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    modelSection
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
+        } else {
             modelSection
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 
@@ -375,8 +416,8 @@ struct TokenUsageSettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .frame(width: Layout.cardWidth, alignment: .topLeading)
-        .tokenUsageCard(accent: TokenUsageTheme.gpt)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .tokenUsageCard(accent: GlassPalette.gptAccent(for: colorScheme))
     }
 
     private func rateLimitWindowRow(title: String, window: RateLimitWindow) -> some View {
@@ -409,7 +450,7 @@ struct TokenUsageSettingsView: View {
     private func quotaBar(remaining: Double) -> some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.10))
+                Capsule().fill(GlassPalette.trackFill(for: colorScheme))
                 Capsule()
                     .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                     .frame(width: geometry.size.width * min(max(remaining / 100, 0), 1))
@@ -431,90 +472,102 @@ struct TokenUsageSettingsView: View {
                     .padding(.vertical, 4)
             } else {
                 let total = snapshot.models30.reduce(0) { $0 + $1.counts.total }
-                ForEach(snapshot.models30) { model in
-                    modelRow(model, total: total)
+                VStack(spacing: 9) {
+                    ForEach(snapshot.models30) { model in
+                        modelRow(model, total: total)
+                    }
                 }
             }
         }
         .padding(14)
-        .frame(width: Layout.cardWidth, alignment: .topLeading)
-        .tokenUsageCard(accent: TokenUsageTheme.gpt)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .tokenUsageCard(accent: GlassPalette.gptAccent(for: colorScheme))
     }
 
     private func modelRow(_ model: TokenModelUsage, total: Int) -> some View {
         let fraction = total > 0 ? min(Double(model.counts.total) / Double(total), 1) : 0
+        let share = total > 0 ? Int((fraction * 100).rounded()) : 0
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(TokenUsageTheme.color(for: model.provider))
+                    .frame(width: 6, height: 6)
                 Text(model.model)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(model.model)
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
                 Text(TokenFormatting.tokens(model.counts.total))
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .animatedNumber(TokenFormatting.tokens(model.counts.total))
                     .lineLimit(1)
+                Text("(\(share)%)")
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 38, alignment: .trailing)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.10))
+                        Capsule().fill(GlassPalette.trackFill(for: colorScheme))
                         Capsule()
                             .fill(TokenUsageTheme.color(for: model.provider))
                             .frame(width: geometry.size.width * fraction)
                             .animatedBar(fraction)
                     }
                 }
-                .frame(height: 4)
+                .frame(height: 5)
                 Text(TokenFormatting.cost(model.estimatedCost))
-                    .font(.system(size: 9).monospacedDigit())
+                    .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .animatedNumber(TokenFormatting.cost(model.estimatedCost))
-                    .frame(width: 56, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
             }
         }
     }
 
     private var sourceSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("数据来源")
-                .font(.system(size: 13, weight: .semibold))
-            sourceRow("日志目录", "~/.codex/sessions、~/.codex/archived_sessions")
-            sourceRow("会话文件数", "\(snapshot.stats.fileCount)")
-            sourceRow("含 token 数据的会话", "\(snapshot.stats.filesWithUsage)")
-            sourceRow("已解析事件数", "\(snapshot.stats.parsedEvents)")
-            sourceRow(
-                "上次扫描",
-                snapshot.stats.lastScanAt.map(TokenFormatting.dateTime) ?? "尚未扫描"
-            )
+        GlassSection(
+            "数据来源",
+            footer: "全程只读本地文件，不联网、不调用任何 API。"
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                sourceRow("日志目录", "~/.codex/sessions、~/.codex/archived_sessions")
+                GlassSectionDivider()
+                sourceRow("会话文件数", "\(snapshot.stats.fileCount)")
+                sourceRow("含 token 数据的会话", "\(snapshot.stats.filesWithUsage)")
+                sourceRow("已解析事件数", "\(snapshot.stats.parsedEvents)")
+                sourceRow(
+                    "上次扫描",
+                    snapshot.stats.lastScanAt.map(TokenFormatting.dateTime) ?? "尚未扫描"
+                )
 
-            HStack(spacing: 10) {
-                Button("重新扫描") {
-                    tokenUsage.rescanAll()
+                GlassSectionDivider()
+
+                HStack(spacing: 10) {
+                    Button("重新扫描…") {
+                        isConfirmingRescan = true
+                    }
+                    .controlSize(.small)
+                    .glassActionButton()
+                    .disabled(tokenUsage.isScanning)
+
+                    if tokenUsage.isScanning {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("扫描中…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("仅建议在数据异常时使用；不含 .zst 压缩归档日志")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .disabled(tokenUsage.isScanning)
-                if tokenUsage.isScanning {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("扫描中…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("重新扫描会清空已聚合状态并全量重读日志")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.top, 2)
             }
-            .padding(.top, 2)
-
-            Text("全程只读本地文件，不联网、不调用任何 API。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
         }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard()
     }
 
     private func sourceRow(_ label: String, _ value: String) -> some View {
@@ -525,6 +578,7 @@ struct TokenUsageSettingsView: View {
                 .frame(width: 140, alignment: .leading)
             Text(value)
                 .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
                 .textSelection(.enabled)
         }
     }
@@ -586,7 +640,7 @@ private struct TokenActivityHeatmapGrid: View {
         if activity.days.indices.contains(index) {
             let day = activity.days[index]
             if day.date <= today {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(Self.color(for: day.level, colorScheme: colorScheme))
                     .frame(width: side, height: side)
                     .help(activityTooltip(for: day))
@@ -618,14 +672,6 @@ private struct TokenActivityHeatmapGrid: View {
     }
 
     static func color(for level: Int, colorScheme: ColorScheme) -> Color {
-        let shades: [UInt32] = colorScheme == .dark
-            ? [0x202B39, 0x1D3B55, 0x255A83, 0x3284BB, 0x59A9F2]
-            : [0x18324A, 0x1C4B70, 0x256B9B, 0x3F91C5, 0x73BAE8]
-        let hex = shades[min(max(level, 0), shades.count - 1)]
-        return Color(
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
+        GlassPalette.heatmapColor(level: level, colorScheme: colorScheme)
     }
 }

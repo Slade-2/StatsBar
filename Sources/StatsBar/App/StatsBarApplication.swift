@@ -46,11 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             monitor: monitor,
             settingsStore: settingsStore,
             tokenUsage: tokenUsageStore,
-            openSettings: { [weak self] in
-                self?.settingsWindowController?.present()
-            },
-            openTokenUsageSettings: { [weak self] in
-                self?.settingsWindowController?.present(tokenUsagePage: true)
+            openSettings: { [weak self] section in
+                self?.settingsWindowController?.present(section: section)
             }
         )
         radialPanelController = RadialLauncherPanelController(settingsStore: settingsStore)

@@ -1,39 +1,36 @@
 import Darwin
 import SwiftUI
 
-/// The settings window's dashboard tab: system information and the live
-/// metric cards with their sparklines. The card views (and therefore the
-/// sparkline Charts) only exist while this view is on screen.
+/// The settings window's dashboard tab: system information and live metric
+/// cards with sparklines. Clicking a card navigates directly to its settings page.
 struct DashboardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var tokenUsage: TokenUsageStore
+    var onSelectSection: ((SettingsSection) -> Void)? = nil
 
     @State private var info: SystemHardwareInfo?
+    @State private var hoveredCardID: String?
 
-    /// Fixed-size cards: the number of columns follows the available width and
-    /// extra cards wrap onto the next row, cards themselves never stretch.
+    /// Elastic-bounded grid: fills available width cleanly on wide windows
+    /// while capping each card at 340pt so partial rows never stretch excessively.
     private static let metricColumns = [
         GridItem(
-            .adaptive(
-                minimum: DashboardLayout.cardWidth,
-                maximum: DashboardLayout.cardWidth
-            ),
+            .adaptive(minimum: 276, maximum: 340),
             spacing: DashboardLayout.spacing,
             alignment: .top
         )
     ]
-    private static let infoColumns: [GridItem] = (0..<5).map { index in
-        GridItem(
-            .flexible(),
-            spacing: index == 4 ? 0 : 16,
-            alignment: .leading
-        )
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            title
+        VStack(alignment: .leading, spacing: GlassSpacing.sectionGap) {
+            SettingsPageHeader(
+                title: "仪表盘",
+                subtitle: "一屏查看硬件状态与实时指标，点击卡片可快速进入对应配置",
+                symbolName: "square.grid.2x2",
+                accent: GlassPalette.cpuAccent(for: colorScheme)
+            )
             systemInfoCard
             metricSection
         }
@@ -47,31 +44,35 @@ struct DashboardView: View {
         }
     }
 
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("仪表盘")
-                .font(.system(size: 22, weight: .semibold))
-            Text("一屏查看硬件状态与实时指标")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        }
-    }
-
     private var systemInfoCard: some View {
-        LazyVGrid(
-            columns: Self.infoColumns,
-            alignment: .leading,
-            spacing: 12
-        ) {
-            infoItem(label: "设备型号", value: info?.model ?? "--")
-            infoItem(label: "芯片", value: info?.chip ?? "--")
+        HStack(spacing: 0) {
             infoItem(
+                symbol: "laptopcomputer",
+                label: "设备型号",
+                value: info?.model ?? "--"
+            )
+            infoDivider
+            infoItem(
+                symbol: "cpu",
+                label: "芯片",
+                value: info?.chip ?? "--"
+            )
+            infoDivider
+            infoItem(
+                symbol: "memorychip",
                 label: "内存",
                 value: info.map { ByteFormatting.bytes($0.memoryBytes) } ?? "--"
             )
-            infoItem(label: "系统版本", value: info?.macOSVersion ?? "--")
+            infoDivider
+            infoItem(
+                symbol: "macwindow",
+                label: "系统版本",
+                value: info?.macOSVersion ?? "--"
+            )
+            infoDivider
             TimelineView(.periodic(from: .now, by: 60)) { _ in
                 infoItem(
+                    symbol: "clock",
                     label: "运行时长",
                     value: SystemHardwareInfo.uptimeText(
                         ProcessInfo.processInfo.systemUptime
@@ -79,52 +80,142 @@ struct DashboardView: View {
                 )
             }
         }
-        .padding(12)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dashboardCardBackground()
+        .crystallineCard(
+            accent: nil,
+            cornerRadius: GlassRadius.section,
+            showsTopGlow: false
+        )
     }
 
-    private func infoItem(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+    private var infoDivider: some View {
+        Rectangle()
+            .fill(GlassPalette.hairlineDivider(for: colorScheme))
+            .frame(width: 0.5, height: 28)
+    }
+
+    private func infoItem(symbol: String, label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             Text(value)
                 .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
                 .truncationMode(.middle)
                 .help(value)
         }
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var metricSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("实时指标")
+            HStack {
+                Text("实时指标")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("近 10 分钟趋势 · 悬停曲线查看采样点")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 2)
+
             LazyVGrid(
                 columns: Self.metricColumns,
                 alignment: .leading,
                 spacing: DashboardLayout.spacing
             ) {
-                HardwareMetricCard(monitor: monitor, metric: .cpu, width: DashboardLayout.cardWidth)
-                HardwareMetricCard(monitor: monitor, metric: .gpu, width: DashboardLayout.cardWidth)
-                HardwareMetricCard(monitor: monitor, metric: .memory, width: DashboardLayout.cardWidth)
-                HardwareMetricCard(monitor: monitor, metric: .disk, width: DashboardLayout.cardWidth)
-                HardwareMetricCard(monitor: monitor, metric: .network, width: DashboardLayout.cardWidth)
+                interactiveMetricCard(id: "cpu", target: .cpu) { hovered in
+                    HardwareMetricCard(
+                        monitor: monitor,
+                        metric: .cpu,
+                        width: nil,
+                        isHovered: hovered,
+                        showsNavigationHint: onSelectSection != nil
+                    )
+                }
+                interactiveMetricCard(id: "gpu", target: .cpu) { hovered in
+                    HardwareMetricCard(
+                        monitor: monitor,
+                        metric: .gpu,
+                        width: nil,
+                        isHovered: hovered,
+                        showsNavigationHint: onSelectSection != nil
+                    )
+                }
+                interactiveMetricCard(id: "memory", target: .memory) { hovered in
+                    HardwareMetricCard(
+                        monitor: monitor,
+                        metric: .memory,
+                        width: nil,
+                        isHovered: hovered,
+                        showsNavigationHint: onSelectSection != nil
+                    )
+                }
+                interactiveMetricCard(id: "disk", target: .disk) { hovered in
+                    HardwareMetricCard(
+                        monitor: monitor,
+                        metric: .disk,
+                        width: nil,
+                        isHovered: hovered,
+                        showsNavigationHint: onSelectSection != nil
+                    )
+                }
+                interactiveMetricCard(id: "network", target: .network) { hovered in
+                    HardwareMetricCard(
+                        monitor: monitor,
+                        metric: .network,
+                        width: nil,
+                        isHovered: hovered,
+                        showsNavigationHint: onSelectSection != nil
+                    )
+                }
                 if settingsStore.settings.tokenUsageEnabled {
-                    DashboardTokensCard(snapshot: tokenUsage.snapshot)
+                    interactiveMetricCard(id: "tokens", target: .tokens) { hovered in
+                        DashboardTokensCard(
+                            snapshot: tokenUsage.snapshot,
+                            width: nil,
+                            isHovered: hovered,
+                            showsNavigationHint: onSelectSection != nil
+                        )
+                    }
                 }
             }
         }
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.secondary)
+    private func interactiveMetricCard<Content: View>(
+        id: String,
+        target: SettingsSection,
+        @ViewBuilder content: (Bool) -> Content
+    ) -> some View {
+        let isHovered = hoveredCardID == id
+        return content(isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous))
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.16)) {
+                    if hovering {
+                        hoveredCardID = id
+                    } else if hoveredCardID == id {
+                        hoveredCardID = nil
+                    }
+                }
+            }
+            .onTapGesture {
+                onSelectSection?(target)
+            }
     }
-
 }
 
 /// Dashboard card for the Tokens feature: today's total across all groups
@@ -132,7 +223,11 @@ struct DashboardView: View {
 /// the estimated cost and the 14-day stacked bars. Rendered only while
 /// `tokenUsageEnabled` is on.
 struct DashboardTokensCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let snapshot: TokenUsageSnapshot
+    var width: CGFloat? = DashboardLayout.cardWidth
+    var isHovered: Bool = false
+    var showsNavigationHint: Bool = false
 
     var body: some View {
         let today = snapshot.today
@@ -148,7 +243,10 @@ struct DashboardTokensCard: View {
         DashboardMetricCard(
             title: "Tokens",
             symbolName: "chart.bar.fill",
-            accent: DashboardTheme.tokens,
+            accent: GlassPalette.tokensAccent(for: colorScheme),
+            width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             content: {
                 VStack(alignment: .leading, spacing: 5) {
                     DashboardValueText(value: parts.value, unit: parts.unit)

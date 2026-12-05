@@ -28,6 +28,8 @@ final class AnnotationThicknessControl: NSControl {
     private var wheel = ScreenshotScrollSteps()
     private var scrolling = false
     private var endWork: DispatchWorkItem?
+    private var hoverArea: NSTrackingArea?
+    private var hovered = false
 
     init() {
         super.init(frame: .zero)
@@ -36,49 +38,103 @@ final class AnnotationThicknessControl: NSControl {
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 126).isActive = true
-        heightAnchor.constraint(equalToConstant: 30).isActive = true
+        widthAnchor.constraint(equalToConstant: 128).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(tool: AnnotationTool, value: CGFloat, range: ClosedRange<CGFloat>, redactionMode: AnnotationRedactionMode = .mosaic, selectionID: UUID? = nil) {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+
+    func configure(
+        tool: AnnotationTool,
+        value: CGFloat,
+        range: ClosedRange<CGFloat>,
+        redactionMode: AnnotationRedactionMode = .mosaic,
+        selectionID: UUID? = nil
+    ) {
         if self.tool != tool || self.redactionMode != redactionMode || self.selectionID != selectionID || self.value != value {
             finishInteraction()
         }
         self.selectionID = selectionID
         self.redactionMode = redactionMode
-        self.tool = tool; self.range = range; self.value = value
+        self.tool = tool
+        self.range = range
+        self.value = value
         setAccessibilityValue("\(Int(value)) pt")
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        let capsuleRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius = capsuleRect.height / 2
+        let bgPath = NSBezierPath(roundedRect: capsuleRect, xRadius: radius, yRadius: radius)
+        NSColor.labelColor.withAlphaComponent(hovered ? 0.12 : 0.075).setFill()
+        bgPath.fill()
+        NSColor.labelColor.withAlphaComponent(hovered ? 0.22 : 0.12).setStroke()
+        bgPath.lineWidth = 0.6
+        bgPath.stroke()
+
         let ink = isEnabled ? NSColor.labelColor : .disabledControlTextColor
-        ink.setFill(); ink.setStroke()
+        ink.setFill()
+        ink.setStroke()
+
         if tool == .text {
-            ("Aa" as NSString).draw(at: CGPoint(x: 9, y: 5), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: ink])
+            ("Aa" as NSString).draw(at: CGPoint(x: 11, y: 4), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 16, weight: .medium),
+                .foregroundColor: ink
+            ])
         } else if tool == .mosaic {
             if redactionMode == .mosaic {
-                let block = min(10, max(2, value / 2))
-                NSBezierPath(rect: CGRect(x: 11, y: 9, width: block, height: block)).fill()
-                NSBezierPath(rect: CGRect(x: 12 + block, y: 10 + block, width: block, height: block)).fill()
+                let block = min(9, max(2, value / 2))
+                NSBezierPath(rect: CGRect(x: 13, y: 8, width: block, height: block)).fill()
+                NSBezierPath(rect: CGRect(x: 14 + block, y: 9 + block, width: block, height: block)).fill()
             } else {
                 NSGraphicsContext.saveGraphicsState()
-                let shadow = NSShadow(); shadow.shadowColor = ink; shadow.shadowBlurRadius = min(10, value)
-                shadow.shadowOffset = .zero; shadow.set()
-                NSBezierPath(ovalIn: CGRect(x: 19, y: 11, width: 8, height: 8)).fill()
+                let shadow = NSShadow()
+                shadow.shadowColor = ink
+                shadow.shadowBlurRadius = min(9, value)
+                shadow.shadowOffset = .zero
+                shadow.set()
+                NSBezierPath(ovalIn: CGRect(x: 20, y: 10, width: 8, height: 8)).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
         } else {
             let line = NSBezierPath()
-            line.move(to: CGPoint(x: 10, y: bounds.midY)); line.line(to: CGPoint(x: 37, y: bounds.midY))
-            line.lineWidth = min(14, max(1, value)); line.lineCapStyle = .round; line.stroke()
+            line.move(to: CGPoint(x: 12, y: bounds.midY))
+            line.line(to: CGPoint(x: 38, y: bounds.midY))
+            line.lineWidth = min(13, max(1, value))
+            line.lineCapStyle = .round
+            line.stroke()
         }
-        ("\(Int(value)) pt" as NSString).draw(at: CGPoint(x: 48, y: 7), withAttributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium), .foregroundColor: ink])
+
+        ("\(Int(value)) pt" as NSString).draw(at: CGPoint(x: 48, y: 6), withAttributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium),
+            .foregroundColor: ink
+        ])
+
+        if let chevron = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) {
+            let rect = CGRect(x: bounds.maxX - 19, y: (bounds.height - 12) / 2, width: 10, height: 12)
+            NSGraphicsContext.saveGraphicsState()
+            chevron.draw(in: rect, from: .zero, operation: .sourceOver, fraction: isEnabled ? 0.55 : 0.25)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -101,13 +157,16 @@ final class AnnotationThicknessControl: NSControl {
     }
 
     func finishInteraction() {
-        endWork?.cancel(); endWork = nil
+        endWork?.cancel()
+        endWork = nil
         wheel.reset()
         if scrolling { scrolling = false; onEnd?() }
     }
 
     func releaseResources() {
         finishInteraction()
-        onBegin = nil; onChange = nil; onEnd = nil
+        onBegin = nil
+        onChange = nil
+        onEnd = nil
     }
 }

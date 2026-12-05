@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RadialLauncherMenuView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var store: RadialLauncherStore
 
     // Compact ring size
@@ -10,27 +11,7 @@ struct RadialLauncherMenuView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // Solid dark background matching the design
-                Circle()
-                    .fill(Color(white: 0.1, opacity: 0.95))
-                    .frame(width: outerRadius * 2, height: outerRadius * 2)
-                    .shadow(color: .black.opacity(0.8), radius: 20, y: 10)
-
-                if store.pinnedItems.isEmpty {
-                    Text("去设置里添加应用/网页")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.75))
-                        .multilineTextAlignment(.center)
-                        .frame(width: innerRadius * 1.6)
-                } else {
-                    ForEach(Array(store.pinnedItems.enumerated()), id: \.element.id) { index, item in
-                        sliceView(for: item, index: index, total: store.pinnedItems.count)
-                    }
-                }
-
-                // Center Cutout Preview
-                centerPreview
-                    .frame(width: innerRadius * 2, height: innerRadius * 2)
+                ringContent
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onContinuousHover(coordinateSpace: .local) { phase in
@@ -44,45 +25,116 @@ struct RadialLauncherMenuView: View {
         }
     }
 
+    /// All slices, icons, and the center lens live INSIDE the view receiving
+    /// `.liquidGlassChrome`, so macOS renders Liquid Glass strictly behind them
+    /// and never blurs or elevates glass over the icons.
+    private var ringContent: some View {
+        ZStack {
+            if !store.pinnedItems.isEmpty {
+                ForEach(Array(store.pinnedItems.enumerated()), id: \.element.id) { index, item in
+                    sliceView(for: item, index: index, total: store.pinnedItems.count)
+                }
+            }
+
+            centerPreview
+                .frame(width: innerRadius * 2, height: innerRadius * 2)
+
+            Circle()
+                .strokeBorder(
+                    GlassPalette.specularRimGradient(for: colorScheme),
+                    lineWidth: 1.0
+                )
+                .allowsHitTesting(false)
+        }
+        .frame(width: outerRadius * 2, height: outerRadius * 2)
+        .liquidGlassChrome(
+            in: Circle(),
+            style: .regular,
+            shadowRadius: 24
+        )
+    }
+
     @ViewBuilder
     private func sliceView(for item: PinnedLaunchItem, index: Int, total: Int) -> some View {
         let math = RadialLauncherMath.getSliceMath(index: index, total: total)
         let isHovered = store.hoveredItem?.id == item.id
+        let accent = GlassPalette.cpuAccent(for: colorScheme)
+        let sliceShape = PieSliceShape(
+            startDegrees: math.start,
+            endDegrees: math.end,
+            innerRadius: innerRadius,
+            outerRadius: outerRadius
+        )
 
         ZStack {
-            // Invisible when idle to remove dividing lines, blue when hovered
-            PieSliceShape(startDegrees: math.start, endDegrees: math.end, innerRadius: innerRadius, outerRadius: outerRadius)
-                .fill(isHovered ? Color.blue.opacity(0.3) : Color.clear)
-                .overlay(
-                    PieSliceShape(startDegrees: math.start, endDegrees: math.end, innerRadius: innerRadius, outerRadius: outerRadius)
-                        .stroke(isHovered ? Color.blue.opacity(0.8) : Color.clear, lineWidth: 1.5)
+            sliceShape
+                .fill(
+                    isHovered
+                        ? AnyShapeStyle(
+                            RadialGradient(
+                                colors: [
+                                    accent.opacity(colorScheme == .dark ? 0.42 : 0.28),
+                                    accent.opacity(colorScheme == .dark ? 0.18 : 0.12)
+                                ],
+                                center: .center,
+                                startRadius: innerRadius,
+                                endRadius: outerRadius
+                            )
+                        )
+                        : AnyShapeStyle(Color.clear)
                 )
-                .animation(.easeOut(duration: 0.1), value: isHovered)
+                .overlay(
+                    sliceShape
+                        .stroke(
+                            isHovered ? accent.opacity(0.85) : Color.clear,
+                            lineWidth: 1.5
+                        )
+                )
+                .animation(.easeOut(duration: 0.12), value: isHovered)
 
             let radians = math.mid * .pi / 180
             let midRadius = (innerRadius + outerRadius) / 2
             let x = cos(radians) * midRadius
             let y = sin(radians) * midRadius
+            let iconSize: CGFloat = isHovered ? 52 : 44
 
-            // Large icons relative to the compact ring size
             LauncherIconView(
                 image: store.icon(for: item),
-                size: isHovered ? 52 : 44,
-                cornerRadius: iconCornerRadius(for: item, size: isHovered ? 52 : 44)
+                size: iconSize,
+                cornerRadius: iconCornerRadius(for: item, size: iconSize)
             )
-                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
-                .offset(x: x, y: y)
-                .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isHovered)
+            .shadow(
+                color: .black.opacity(isHovered ? 0.48 : 0.30),
+                radius: isHovered ? 7 : 3,
+                y: isHovered ? 3 : 1
+            )
+            .offset(x: x, y: y)
+            .animation(.spring(response: 0.24, dampingFraction: 0.65), value: isHovered)
         }
     }
 
+    /// Sculpted crystalline center lens (avoids nested glass-on-glass artifacts
+    /// while providing clear contrast for the hovered icon and label).
     @ViewBuilder
     private var centerPreview: some View {
-        // Very dark center circle
         Circle()
-            .fill(Color.black.opacity(0.85))
-            .shadow(color: .black.opacity(0.6), radius: 10)
-            .overlay(Circle().stroke(Color(white: 0.15), lineWidth: 1))
+            .fill(
+                colorScheme == .dark
+                    ? Color.black.opacity(0.32)
+                    : Color.white.opacity(0.52)
+            )
+            .overlay {
+                Circle()
+                    .strokeBorder(
+                        GlassPalette.specularRimGradient(for: colorScheme),
+                        lineWidth: 1.0
+                    )
+            }
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10),
+                radius: 8,
+                y: 2
+            )
             .overlay {
                 if let item = store.hoveredItem {
                     VStack(spacing: 4) {
@@ -91,14 +143,27 @@ struct RadialLauncherMenuView: View {
                             size: 40,
                             cornerRadius: iconCornerRadius(for: item, size: 40)
                         )
+                        .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
                         Text(item.name)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .frame(width: innerRadius * 1.6)
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                } else if store.pinnedItems.isEmpty {
+                    Text("去设置里添加\n应用或网页")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(width: innerRadius * 1.6)
+                } else {
+                    Circle()
+                        .fill(Color.primary.opacity(0.28))
+                        .frame(width: 8, height: 8)
+                }
             }
-        }
+            .animation(.easeOut(duration: 0.12), value: store.hoveredItem?.id)
     }
 
     private func iconCornerRadius(for item: PinnedLaunchItem, size: CGFloat) -> CGFloat {

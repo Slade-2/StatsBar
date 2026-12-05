@@ -9,8 +9,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let monitor: SystemMonitor
     private let settingsStore: SettingsStore
     private let tokenUsage: TokenUsageStore
-    private let openSettings: () -> Void
-    private let openTokenUsageSettings: () -> Void
+    private let openSettings: (SettingsSection?) -> Void
     private let popoverState = PopoverState()
 
     private var statusItems: [MonitorMetric: NSStatusItem] = [:]
@@ -44,14 +43,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         monitor: SystemMonitor,
         settingsStore: SettingsStore,
         tokenUsage: TokenUsageStore,
-        openSettings: @escaping () -> Void,
-        openTokenUsageSettings: @escaping () -> Void
+        openSettings: @escaping (SettingsSection?) -> Void
     ) {
         self.monitor = monitor
         self.settingsStore = settingsStore
         self.tokenUsage = tokenUsage
         self.openSettings = openSettings
-        self.openTokenUsageSettings = openTokenUsageSettings
         super.init()
 
         bind()
@@ -224,19 +221,29 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.font = statusFont(for: metric)
     }
 
-    private func makePopover(for metric: MonitorMetric) -> NSPopover {
+    private func maxPopoverHeight(for button: NSStatusBarButton) -> CGFloat {
+        let visibleHeight = (button.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        return floor(max(visibleHeight * 0.76, 360))
+    }
+
+    private func makePopover(
+        for metric: MonitorMetric,
+        maxHeight: CGFloat
+    ) -> NSPopover {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
 
+        let targetSection = Self.settingsSection(for: metric)
         let rootView = MetricDetailView(
             monitor: monitor,
             popoverState: popoverState,
             settingsStore: settingsStore,
             metric: metric,
+            maxPopoverHeight: maxHeight,
             openSettings: { [weak self] in
-                self?.openSettingsFromMenu()
+                self?.openSettings(section: targetSection)
             },
             quit: { [weak self] in
                 self?.quitFromMenu()
@@ -248,22 +255,34 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return popover
     }
 
-    private func makeTokensPopover() -> NSPopover {
+    private func makeTokensPopover(maxHeight: CGFloat) -> NSPopover {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
         let rootView = TokensStatusPopoverView(
             tokenUsage: tokenUsage,
+            maxPopoverHeight: maxHeight,
             openTokensUsageSettings: { [weak self] in
-                guard let self else { return }
-                self.closeCurrentPopover(completion: self.openTokenUsageSettings)
+                self?.openSettings(section: .tokens)
+            },
+            quit: { [weak self] in
+                self?.quitFromMenu()
             }
         )
         let hostingController = NSHostingController(rootView: rootView)
         hostingController.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hostingController
         return popover
+    }
+
+    private static func settingsSection(for metric: MonitorMetric) -> SettingsSection {
+        switch metric {
+        case .cpu: return .cpu
+        case .memory: return .memory
+        case .disk: return .disk
+        case .network: return .network
+        }
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -300,7 +319,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func presentPopover(for metric: MonitorMetric, relativeTo button: NSStatusBarButton) {
-        let popover = makePopover(for: metric)
+        let popover = makePopover(for: metric, maxHeight: maxPopoverHeight(for: button))
         popovers[metric] = popover
         self.currentPopoverMetric = metric
         isTokensPopoverCurrent = false
@@ -335,7 +354,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func presentTokensPopover(relativeTo button: NSStatusBarButton) {
-        let popover = makeTokensPopover()
+        let popover = makeTokensPopover(maxHeight: maxPopoverHeight(for: button))
         tokensPopover = popover
         currentPopoverMetric = nil
         isTokensPopoverCurrent = true
@@ -486,8 +505,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func openSettings(section: SettingsSection?) {
+        closeCurrentPopover { [weak self] in
+            self?.openSettings(section)
+        }
+    }
+
     @objc private func openSettingsFromMenu() {
-        closeCurrentPopover(completion: openSettings)
+        openSettings(section: nil)
     }
 
     @objc private func quitFromMenu() {

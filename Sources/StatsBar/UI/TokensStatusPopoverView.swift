@@ -1,43 +1,64 @@
 import SwiftUI
 
 struct TokensStatusPopoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var tokenUsage: TokenUsageStore
+
+    var maxPopoverHeight: CGFloat = 680
     let openTokensUsageSettings: () -> Void
+    let quit: () -> Void
+
+    @State private var isDetailButtonHovered = false
+
+    private static let chromeReservedHeight: CGFloat = 88
 
     var body: some View {
+        let tokensAccent = GlassPalette.tokensAccent(for: colorScheme)
+
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            VStack(alignment: .leading, spacing: 12) {
-                header(now: context.date)
-                if let rateLimit = tokenUsage.snapshot.rateLimit, rateLimit.hasWindow {
-                    rateLimitCard(rateLimit, now: context.date)
+            VStack(alignment: .leading, spacing: 0) {
+                PopoverHeaderBar(
+                    title: "Tokens 用量",
+                    symbolName: "chart.bar.xaxis",
+                    accent: tokensAccent
+                ) {
+                    Text(relativeTime(tokenUsage.snapshot.stats.lastScanAt, now: context.date))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                summaryTiles
-                sessionsSection(now: context.date)
-                modelSection
-                openUsageButton
+
+                PopoverScrollContainer(
+                    maxHeight: max(maxPopoverHeight - Self.chromeReservedHeight, 220)
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let rateLimit = tokenUsage.snapshot.rateLimit, rateLimit.hasWindow {
+                            rateLimitCard(rateLimit, now: context.date)
+                        }
+                        summaryTiles
+                        sessionsSection(now: context.date)
+                        modelSection
+                    }
+                    .padding(.bottom, 6)
+                }
+
+                PopoverFooterBar(
+                    openSettingsHelp: "打开 Tokens 用量设置",
+                    openSettings: openTokensUsageSettings,
+                    quit: quit
+                ) {
+                    openUsagePillButton
+                }
             }
-            .padding(14)
             .frame(width: 330, alignment: .leading)
-            .popoverBackground()
+            .popoverBackground(accent: tokensAccent)
         }
         .onAppear {
             let lastScan = tokenUsage.snapshot.stats.lastScanAt
             if lastScan.map({ Date().timeIntervalSince($0) > TokenUsageStore.scanInterval }) ?? true {
                 tokenUsage.scanNow()
             }
-        }
-    }
-
-    private func header(now: Date) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Tokens 用量")
-                .font(.system(size: 14, weight: .semibold))
-            Spacer(minLength: 8)
-            Text(relativeTime(tokenUsage.snapshot.stats.lastScanAt, now: now))
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
     }
 
@@ -52,7 +73,7 @@ struct TokensStatusPopoverView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard(accent: TokenUsageTheme.gpt)
+        .tokenUsageCard(accent: GlassPalette.gptAccent(for: colorScheme))
     }
 
     private func rateLimitRow(window: RateLimitWindow, now: Date) -> some View {
@@ -72,7 +93,7 @@ struct TokensStatusPopoverView: View {
             }
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.10))
+                    Capsule().fill(GlassPalette.trackFill(for: colorScheme))
                     Capsule()
                         .fill(TokenUsageQuotaStyle.tint(forRemaining: remaining))
                         .frame(width: geometry.size.width * remaining / 100)
@@ -89,16 +110,16 @@ struct TokensStatusPopoverView: View {
 
     private func windowTitle(_ minutes: Int?) -> String {
         switch minutes {
-        case 300: return "Session · 5 小时"
-        case 10_080: return "Weekly · 每周"
-        case 43_200: return "Monthly · 每月"
+        case 300: return "会话窗口 · 5 小时"
+        case 10_080: return "每周额度"
+        case 43_200: return "每月额度"
         case let value? where value > 0: return "窗口 · \(value) 分钟"
-        default: return "窗口"
+        default: return "额度窗口"
         }
     }
 
     private var summaryTiles: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             summaryTile(title: "今日", summary: tokenUsage.snapshot.today)
             summaryTile(title: "本月", summary: tokenUsage.snapshot.monthToDate)
         }
@@ -119,7 +140,7 @@ struct TokensStatusPopoverView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
-                    .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 22, weight: .bold).monospacedDigit())
                     .animatedNumber(TokenFormatting.compactStatusTokens(Int64(summary.total.counts.total)))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -131,11 +152,12 @@ struct TokensStatusPopoverView: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(12)
-        .tokenUsageCard(accent: TokenUsageTheme.deepseek)
+        .tokenUsageCard(accent: GlassPalette.tokensAccent(for: colorScheme))
     }
 
     private func sessionsSection(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let runningColor = GlassPalette.memoryAccent(for: colorScheme)
+        return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text("最近会话")
                     .font(.system(size: 13, weight: .semibold))
@@ -144,11 +166,22 @@ struct TokensStatusPopoverView: View {
                     now.timeIntervalSince($0.lastEventAt) < 5 * 60
                 }.count
                 if running > 0 {
-                    Text("\(running) 个运行中")
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Color(red: 48.0 / 255, green: 209.0 / 255, blue: 88.0 / 255))
-                        .animatedNumber("\(running) 个运行中")
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(runningColor)
+                            .frame(width: 5, height: 5)
+                        Text("\(running) 个运行中")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .monospacedDigit()
+                            .animatedNumber("\(running) 个运行中")
+                    }
+                    .foregroundStyle(runningColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        runningColor.opacity(colorScheme == .dark ? 0.16 : 0.12),
+                        in: Capsule()
+                    )
                 }
             }
             if tokenUsage.recentSessions.isEmpty {
@@ -156,26 +189,24 @@ struct TokensStatusPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             } else {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(tokenUsage.recentSessions.prefix(5)) { session in
-                        sessionRow(session, now: now)
+                        sessionRow(session, now: now, runningColor: runningColor)
                     }
                 }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard()
+        .tokenUsageCard(showsTopGradient: false)
     }
 
-    private func sessionRow(_ session: TokenSessionRow, now: Date) -> some View {
+    private func sessionRow(_ session: TokenSessionRow, now: Date, runningColor: Color) -> some View {
         let isRunning = now.timeIntervalSince(session.lastEventAt) < 5 * 60
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 Circle()
-                    .fill(isRunning
-                        ? Color(red: 48.0 / 255, green: 209.0 / 255, blue: 88.0 / 255)
-                        : Color.secondary.opacity(0.55))
+                    .fill(isRunning ? runningColor : Color.secondary.opacity(0.45))
                     .frame(width: 6, height: 6)
                 Text(session.title)
                     .font(.system(size: 12, weight: .medium))
@@ -189,7 +220,7 @@ struct TokensStatusPopoverView: View {
                     .lineLimit(1)
             }
             Text("\(session.model.isEmpty ? "未知模型" : session.model) · \(relativeTime(session.lastEventAt, now: now))")
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .padding(.leading, 13)
@@ -198,7 +229,7 @@ struct TokensStatusPopoverView: View {
     }
 
     private var modelSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("本月模型 Top 4")
                 .font(.system(size: 13, weight: .semibold))
             let total = tokenUsage.snapshot.monthToDate.total.counts.total
@@ -216,7 +247,7 @@ struct TokensStatusPopoverView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tokenUsageCard(accent: TokenUsageTheme.gpt)
+        .tokenUsageCard(accent: GlassPalette.gptAccent(for: colorScheme))
     }
 
     private func modelRow(_ model: TokenModelUsage, total: Int) -> some View {
@@ -241,16 +272,16 @@ struct TokensStatusPopoverView: View {
             HStack(spacing: 8) {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.10))
+                        Capsule().fill(GlassPalette.trackFill(for: colorScheme))
                         Capsule()
                             .fill(TokenUsageTheme.color(for: model.provider))
                             .frame(width: geometry.size.width * fraction)
                             .animatedBar(fraction)
                     }
                 }
-                .frame(height: 4)
+                .frame(height: 4.5)
                 Text(percentage)
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .animatedNumber(percentage)
                     .frame(width: 34, alignment: .trailing)
@@ -258,24 +289,54 @@ struct TokensStatusPopoverView: View {
         }
     }
 
-    private var openUsageButton: some View {
+    private var openUsagePillButton: some View {
         Button(action: openTokensUsageSettings) {
-            Text("打开 Tokens 用量页")
-                .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .tokenUsageCard(cornerRadius: 10, showsTopGradient: false)
+            HStack(spacing: 5) {
+                Text("查看完整统计")
+                    .font(.system(size: 11.5, weight: .medium))
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(isDetailButtonHovered ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                isDetailButtonHovered
+                    ? GlassPalette.recessedWellFill(for: colorScheme)
+                    : Color.clear,
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        isDetailButtonHovered
+                            ? GlassPalette.recessedWellStroke(for: colorScheme)
+                            : Color.clear,
+                        lineWidth: 0.5
+                    )
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isDetailButtonHovered = hovering
+            }
+        }
     }
 
     private func resetText(_ date: Date?, now: Date) -> String {
-        guard let date else { return "Reset 时间未知" }
+        guard let date else { return "重置时间未知" }
         let totalMinutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
-        if totalMinutes < 60 { return "Reset \(totalMinutes)m" }
+        if totalMinutes < 60 { return "\(totalMinutes) 分钟后重置" }
         let hours = totalMinutes / 60
-        if hours < 24 { return "Reset \(hours)h \(totalMinutes % 60)m" }
-        return "Reset \(hours / 24)d \(hours % 24)h"
+        let minutes = totalMinutes % 60
+        if hours < 24 {
+            return minutes > 0 ? "\(hours) 小时 \(minutes) 分后重置" : "\(hours) 小时后重置"
+        }
+        let days = hours / 24
+        let remHours = hours % 24
+        return remHours > 0 ? "\(days) 天 \(remHours) 小时后重置" : "\(days) 天后重置"
     }
 
     private func relativeTime(_ date: Date?, now: Date) -> String {
