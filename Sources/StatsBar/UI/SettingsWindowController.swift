@@ -26,9 +26,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func present(tokenUsagePage: Bool = false) {
-        if tokenUsagePage {
-            navigation.selection = .tokens
+    func present(section: SettingsSection? = nil) {
+        if let section {
+            navigation.selection = section
         }
         // The app itself is a menu bar accessory; while the settings window is
         // open it becomes a regular app so the Dock icon and ⌘Tab can bring the

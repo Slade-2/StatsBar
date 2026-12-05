@@ -4,6 +4,7 @@ import SwiftUI
 /// window's popup preview both build their card stacks from this view, so the
 /// preview shows exactly what the popover shows.
 struct MetricDetailCardContent: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var settingsStore: SettingsStore
 
@@ -100,10 +101,10 @@ struct MetricDetailCardContent: View {
 
     private var accent: Color {
         switch metric {
-        case .cpu: return DashboardTheme.cpu
-        case .memory: return DashboardTheme.memory
-        case .disk: return DashboardTheme.disk
-        case .network: return DashboardTheme.network
+        case .cpu: return GlassPalette.cpuAccent(for: colorScheme)
+        case .memory: return GlassPalette.memoryAccent(for: colorScheme)
+        case .disk: return GlassPalette.diskAccent(for: colorScheme)
+        case .network: return GlassPalette.networkAccent(for: colorScheme)
         }
     }
 
@@ -179,10 +180,7 @@ struct MetricDetailCardContent: View {
                             }
                             .padding(7)
                             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                            .background(
-                                Color.white.opacity(0.04),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
+                            .recessedGlassWell(cornerRadius: 8)
                         }
                     }
                 }
@@ -276,8 +274,8 @@ struct MetricDetailCardContent: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .background(
-            isAlternate ? Color.white.opacity(0.035) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            isAlternate ? GlassPalette.zebraRowFill(for: colorScheme) : Color.clear,
+            in: RoundedRectangle(cornerRadius: GlassRadius.row, style: .continuous)
         )
     }
 
@@ -345,8 +343,8 @@ struct MetricDetailCardContent: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .background(
-            isAlternate ? Color.white.opacity(0.035) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            isAlternate ? GlassPalette.zebraRowFill(for: colorScheme) : Color.clear,
+            in: RoundedRectangle(cornerRadius: GlassRadius.row, style: .continuous)
         )
     }
 
@@ -418,7 +416,7 @@ struct MetricDetailCardContent: View {
             }
         }
         .frame(height: 10)
-        .background(Color.white.opacity(0.08), in: Capsule())
+        .background(GlassPalette.trackFill(for: colorScheme), in: Capsule())
         .clipShape(Capsule())
     }
 
@@ -492,8 +490,12 @@ struct DetailCardContainer<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Label(title, systemImage: systemImage)
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent ?? .secondary)
+                    .frame(width: 15, alignment: .leading)
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
                 if let summaryLabel {

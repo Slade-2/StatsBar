@@ -260,7 +260,6 @@ struct AppSettings: Codable, Equatable {
 
     var enabledMetrics = Set(MonitorMetric.allCases)
     var iconSpacing = 0.0
-    var historyTimeRange = HistoryTimeRange.tenMinutes
     var cpu = CPUDetailSettings()
     var memory = MemoryDetailSettings()
     var disk = DiskDetailSettings()
@@ -278,7 +277,6 @@ struct AppSettings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case enabledMetrics
         case iconSpacing
-        case historyTimeRange
         case cpu
         case memory
         case disk
@@ -302,10 +300,6 @@ struct AppSettings: Codable, Equatable {
             Double.self,
             forKey: .iconSpacing
         ) ?? 0
-        historyTimeRange = try container.decodeIfPresent(
-            HistoryTimeRange.self,
-            forKey: .historyTimeRange
-        ) ?? .tenMinutes
         cpu = try container.decodeIfPresent(
             CPUDetailSettings.self,
             forKey: .cpu
@@ -484,6 +478,28 @@ final class SettingsStore: ObservableObject {
     ) {
         update { settings in
             mutation(&settings[keyPath: keyPath])
+        }
+    }
+
+    func resetCards<Card: DetailCard>(
+        _ keyPath: WritableKeyPath<AppSettings, CardPreferences<Card>>
+    ) {
+        update { settings in
+            settings[keyPath: keyPath] = CardPreferences<Card>()
+        }
+    }
+
+    /// Resets only status-bar monitoring metrics, spacing, and hardware popover
+    /// card layouts without touching launcher, screenshot, tokens, or mouse settings.
+    func resetHardwareMonitor() {
+        update { settings in
+            let defaults = AppSettings()
+            settings.enabledMetrics = defaults.enabledMetrics
+            settings.iconSpacing = defaults.iconSpacing
+            settings.cpu = defaults.cpu
+            settings.memory = defaults.memory
+            settings.disk = defaults.disk
+            settings.network = defaults.network
         }
     }
 

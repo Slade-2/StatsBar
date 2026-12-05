@@ -141,16 +141,8 @@ struct TokensMiniBarChart: View {
             }
             .font(.system(size: 10, weight: .semibold))
         }
-        .padding(6)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-        }
-        .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+        .padding(7)
+        .liquidGlassTooltip()
     }
 
     private func tooltipRow(group: TokenProviderGroup, value: Int) -> some View {
@@ -324,13 +316,8 @@ struct TokensMonthlyBarChart: View {
             }
             .font(.system(size: 10, weight: .semibold))
         }
-        .padding(6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
-        }
-        .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+        .padding(7)
+        .liquidGlassTooltip()
     }
 
     private func nearestDay(to date: Date) -> TokenDayUsage? {

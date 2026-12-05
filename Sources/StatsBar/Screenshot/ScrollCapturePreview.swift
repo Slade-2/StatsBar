@@ -34,14 +34,34 @@ final class ScrollCapturePreview: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let layout, let context = NSGraphicsContext.current?.cgContext else { return }
-        if let image { AnnotationRenderer.drawUpright(image, in: layout.image, context: context) }
-        NSColor.controlAccentColor.setStroke()
-        let outline = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
-        outline.lineWidth = 1; outline.stroke()
+        let radius: CGFloat = min(10, min(bounds.width, bounds.height) / 4)
+        let framePath = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+
+        context.saveGState()
+        framePath.addClip()
+        NSColor.black.withAlphaComponent(0.18).setFill()
+        framePath.fill()
+        if let image {
+            AnnotationRenderer.drawUpright(image, in: layout.image, context: context)
+        }
+        context.restoreGState()
+
+        NSColor.white.withAlphaComponent(0.32).setStroke()
+        framePath.lineWidth = 1.5
+        framePath.stroke()
+
+        NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
+        let outerOutline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        outerOutline.lineWidth = 1
+        outerOutline.stroke()
+
         if !layout.viewport.isEmpty, !layout.viewport.isNull {
+            let vpRect = layout.viewport.insetBy(dx: 1.5, dy: 1.5)
+            let vpRadius = min(4, min(vpRect.width, vpRect.height) / 4)
             NSColor(srgbRed: 48 / 255, green: 209 / 255, blue: 88 / 255, alpha: 1).setStroke()
-            let viewport = NSBezierPath(rect: layout.viewport.insetBy(dx: 1, dy: 1))
-            viewport.lineWidth = 2; viewport.stroke()
+            let viewport = NSBezierPath(roundedRect: vpRect, xRadius: vpRadius, yRadius: vpRadius)
+            viewport.lineWidth = 2
+            viewport.stroke()
         }
     }
 }

@@ -433,30 +433,61 @@ private final class DraggablePinnedImageView: NSView {
             NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35).setFill()
             highlight.fill()
         }
+        // Subtle dual-tone hairline edge so white screenshots remain clearly framed over light backgrounds.
+        NSColor.white.withAlphaComponent(0.28).setStroke()
+        let innerEdge = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
+        innerEdge.lineWidth = 0.5
+        innerEdge.stroke()
+
+        NSColor.black.withAlphaComponent(0.22).setStroke()
+        let outerEdge = NSBezierPath(rect: bounds.insetBy(dx: 0.25, dy: 0.25))
+        outerEdge.lineWidth = 0.5
+        outerEdge.stroke()
     }
 }
 
 /// Window decoration only; image export always uses the unchanged backing CGImage.
 @MainActor
 private final class PinnedZoomBadge: NSView {
-    private var text = ""
-    private let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-        .foregroundColor: NSColor.white
-    ]
+    private let glassSurface: NSView
+    private let label = NSTextField(labelWithString: "")
 
+    init() {
+        self.glassSurface = AppKitGlass.makeSurface(
+            cornerRadius: 13,
+            style: .regular,
+            fallbackMaterial: .hudWindow
+        )
+        super.init(frame: .zero)
+        glassSurface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassSurface)
+        NSLayoutConstraint.activate([
+            glassSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassSurface.topAnchor.constraint(equalTo: topAnchor),
+            glassSurface.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+
+        let container = NSView()
+        label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        label.textColor = .labelColor
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+        AppKitGlass.setContent(container, in: glassSurface)
+    }
+
+    required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setPercentage(_ percentage: Int) {
-        text = "缩放：\(percentage)%"
-        let size = (text as NSString).size(withAttributes: attributes)
-        frame = CGRect(x: 8, y: 8, width: ceil(size.width) + 14, height: ceil(size.height) + 10)
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.7).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-        (text as NSString).draw(at: CGPoint(x: 7, y: 5), withAttributes: attributes)
+        label.stringValue = "缩放 \(percentage)%"
+        let size = label.intrinsicContentSize
+        frame = CGRect(x: 8, y: 8, width: ceil(size.width) + 20, height: 26)
     }
 }

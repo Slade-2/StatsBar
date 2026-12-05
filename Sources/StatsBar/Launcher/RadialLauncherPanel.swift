@@ -6,7 +6,7 @@ final class RadialLauncherPanel: NSPanel {
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: backingStoreType, defer: flag)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false // Shadow handled in SwiftUI
+        hasShadow = false // Shadow handled by Liquid Glass / SwiftUI
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         acceptsMouseMovedEvents = true // Crucial for hover tracking
@@ -19,8 +19,10 @@ final class RadialLauncherPanel: NSPanel {
 final class RadialLauncherPanelController: NSObject {
     private var panel: RadialLauncherPanel?
     private let store: RadialLauncherStore
-    // Set panel size large enough so shadows/strokes don't clip
+    // Set panel size large enough so shadows, strokes, and infinite hover tracking never clip.
     private let panelSize: CGFloat = 3000
+    // Keep the visible ring (outerRadius 145 + breathing room) fully inside the active screen.
+    private let edgeMargin: CGFloat = 169
 
     init(settingsStore: SettingsStore) {
         store = RadialLauncherStore(settingsStore: settingsStore)
@@ -30,10 +32,10 @@ final class RadialLauncherPanelController: NSObject {
     func show() {
         store.refresh()
 
-        let mouseLocation = NSEvent.mouseLocation
+        let center = clampedRingCenter(for: NSEvent.mouseLocation)
         let rect = NSRect(
-            x: mouseLocation.x - panelSize / 2,
-            y: mouseLocation.y - panelSize / 2,
+            x: center.x - panelSize / 2,
+            y: center.y - panelSize / 2,
             width: panelSize,
             height: panelSize
         )
@@ -60,5 +62,22 @@ final class RadialLauncherPanelController: NSObject {
 
     func hide() {
         panel?.orderOut(nil)
+    }
+
+    /// Clamps the ring center inside the active screen's visibleFrame so
+    /// invoking the launcher near display edges never cuts off the ring.
+    private func clampedRingCenter(for pointer: NSPoint) -> NSPoint {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else {
+            return pointer
+        }
+        let visible = screen.visibleFrame
+        let minX = visible.minX + edgeMargin
+        let maxX = visible.maxX - edgeMargin
+        let minY = visible.minY + edgeMargin
+        let maxY = visible.maxY - edgeMargin
+
+        let clampedX = minX <= maxX ? min(max(pointer.x, minX), maxX) : visible.midX
+        let clampedY = minY <= maxY ? min(max(pointer.y, minY), maxY) : visible.midY
+        return NSPoint(x: clampedX, y: clampedY)
     }
 }

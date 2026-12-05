@@ -1,11 +1,52 @@
 import Charts
 import SwiftUI
 
+enum HistoryCardMetric: Equatable {
+    case cpu
+    case gpu
+    case memory
+    case disk
+    case network
+
+    var title: String {
+        switch self {
+        case .cpu:
+            return "CPU"
+        case .gpu:
+            return "GPU"
+        case .memory:
+            return "内存"
+        case .disk:
+            return "硬盘"
+        case .network:
+            return "网络"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .cpu:
+            return "cpu"
+        case .gpu:
+            return "cpu.fill"
+        case .memory:
+            return "memorychip"
+        case .disk:
+            return "internaldrive"
+        case .network:
+            return "network"
+        }
+    }
+}
+
 /// The same live cards in the dashboard and detail popovers; nil width fills the parent.
 struct HardwareMetricCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var monitor: SystemMonitor
     let metric: HistoryCardMetric
     var width: CGFloat? = DashboardLayout.cardWidth
+    var isHovered: Bool = false
+    var showsNavigationHint: Bool = false
     @State private var pressureBand: MemoryPressureBand = .normal
 
     var body: some View {
@@ -30,16 +71,19 @@ struct HardwareMetricCard: View {
             cpu.map { ByteFormatting.percentage($0.total) }
         )
 
+        let accent = GlassPalette.cpuAccent(for: colorScheme)
         return DashboardMetricCard(
             title: "CPU",
             symbolName: "cpu",
-            accent: DashboardTheme.cpu,
+            accent: accent,
             width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             sparkline: sparklineConfiguration(
                 for: HistorySeriesDescriptor(
                     metric: .cpu,
                     title: "CPU",
-                    color: DashboardTheme.cpu,
+                    color: accent,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: cpu.map { $0.total * 100 }
@@ -64,16 +108,19 @@ struct HardwareMetricCard: View {
             gpu?.usage.map { ByteFormatting.percentage($0) }
         )
 
+        let accent = GlassPalette.gpuAccent(for: colorScheme)
         return DashboardMetricCard(
             title: "GPU",
             symbolName: "cpu.fill",
-            accent: DashboardTheme.gpu,
+            accent: accent,
             width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             sparkline: sparklineConfiguration(
                 for: HistorySeriesDescriptor(
                     metric: .gpu,
                     title: "GPU",
-                    color: DashboardTheme.gpu,
+                    color: accent,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: gpu?.usage.map { $0 * 100 }
@@ -102,16 +149,19 @@ struct HardwareMetricCard: View {
             memory.map { ByteFormatting.percentage($0.pressure) }
         )
 
+        let accent = GlassPalette.memoryAccent(for: colorScheme)
         return DashboardMetricCard(
             title: "内存",
             symbolName: "memorychip",
-            accent: DashboardTheme.memory,
+            accent: accent,
             width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             sparkline: sparklineConfiguration(
                 for: HistorySeriesDescriptor(
                     metric: .memoryPressure,
                     title: "内存压力",
-                    color: DashboardTheme.memory,
+                    color: accent,
                     formatter: .percentage,
                     showsDot: false,
                     currentValue: memory.map { $0.pressure * 100 }
@@ -148,16 +198,19 @@ struct HardwareMetricCard: View {
             disk.map { ByteFormatting.percentage($0.usage) }
         )
 
+        let accent = GlassPalette.diskAccent(for: colorScheme)
         return DashboardMetricCard(
             title: "硬盘",
             symbolName: "internaldrive",
-            accent: DashboardTheme.disk,
+            accent: accent,
             width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             sparkline: sparklineConfiguration(
                 for: HistorySeriesDescriptor(
                     metric: .diskRead,
                     title: "读",
-                    color: DashboardTheme.disk,
+                    color: accent,
                     formatter: .rate,
                     showsDot: false,
                     currentValue: disk?.readBytesPerSecond
@@ -199,16 +252,19 @@ struct HardwareMetricCard: View {
             network.map { ByteFormatting.rate($0.uploadBytesPerSecond) }
         )
 
+        let accent = GlassPalette.networkAccent(for: colorScheme)
         return DashboardMetricCard(
             title: "网络",
             symbolName: "network",
-            accent: DashboardTheme.network,
+            accent: accent,
             width: width,
+            isHovered: isHovered,
+            showsNavigationHint: showsNavigationHint,
             sparkline: sparklineConfiguration(
                 for: HistorySeriesDescriptor(
                     metric: .networkDown,
                     title: "下载",
-                    color: DashboardTheme.network,
+                    color: accent,
                     formatter: .rate,
                     showsDot: false,
                     currentValue: network?.downloadBytesPerSecond
@@ -303,6 +359,8 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
     let symbolName: String
     let accent: Color
     let width: CGFloat?
+    let isHovered: Bool
+    let showsNavigationHint: Bool
     private let content: Content
     private let footer: Footer
 
@@ -311,6 +369,8 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
         symbolName: String,
         accent: Color,
         width: CGFloat? = DashboardLayout.cardWidth,
+        isHovered: Bool = false,
+        showsNavigationHint: Bool = false,
         sparkline: DashboardSparklineConfiguration,
         @ViewBuilder content: () -> Content
     ) where Footer == DashboardSparklineView {
@@ -318,6 +378,8 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
         self.symbolName = symbolName
         self.accent = accent
         self.width = width
+        self.isHovered = isHovered
+        self.showsNavigationHint = showsNavigationHint
         self.content = content()
         self.footer = DashboardSparklineView(configuration: sparkline)
     }
@@ -327,6 +389,8 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
         symbolName: String,
         accent: Color,
         width: CGFloat? = DashboardLayout.cardWidth,
+        isHovered: Bool = false,
+        showsNavigationHint: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
@@ -334,6 +398,8 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
         self.symbolName = symbolName
         self.accent = accent
         self.width = width
+        self.isHovered = isHovered
+        self.showsNavigationHint = showsNavigationHint
         self.content = content()
         self.footer = footer()
     }
@@ -347,14 +413,19 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: 60)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(12)
+        .padding(13)
         .frame(
             width: width,
             height: DashboardLayout.cardHeight,
             alignment: .topLeading
         )
         .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-        .dashboardCardBackground(accent: accent)
+        .crystallineCard(
+            accent: accent,
+            cornerRadius: GlassRadius.card,
+            showsTopGlow: true,
+            isHovered: isHovered
+        )
     }
 
     private var header: some View {
@@ -366,6 +437,13 @@ struct DashboardMetricCard<Content: View, Footer: View>: View {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 0)
+            if showsNavigationHint {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovered ? accent : Color.secondary.opacity(0.45))
+                    .offset(x: isHovered ? 1 : 0)
+                    .animation(.easeOut(duration: 0.16), value: isHovered)
+            }
         }
         .lineLimit(1)
     }
@@ -594,16 +672,8 @@ struct DashboardSparklineView: View {
             Text(configuration.descriptor.formatter.string(from: point.value))
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
         }
-        .padding(6)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-        }
-        .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+        .padding(7)
+        .liquidGlassTooltip()
     }
 
     private func nearestPoint(to targetDate: Date) -> DashboardSparklineHover? {
@@ -706,39 +776,12 @@ private struct DashboardSparklineHover {
 }
 
 
-private struct DashboardCardBackground: ViewModifier {
-    var accent: Color?
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-
-        return content
-            .background {
-                shape
-                    .fill(Color.white.opacity(0.07))
-                    .overlay(alignment: .top) {
-                        if let accent {
-                            LinearGradient(
-                                colors: [
-                                    accent.opacity(0.10),
-                                    accent.opacity(0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: 64)
-                        }
-                    }
-                    .clipShape(shape)
-            }
-            .overlay {
-                shape.stroke(Color.white.opacity(0.09), lineWidth: 0.5)
-            }
-    }
-}
-
 extension View {
     func dashboardCardBackground(accent: Color? = nil) -> some View {
-        modifier(DashboardCardBackground(accent: accent))
+        crystallineCard(
+            accent: accent,
+            cornerRadius: GlassRadius.card,
+            showsTopGlow: accent != nil
+        )
     }
 }

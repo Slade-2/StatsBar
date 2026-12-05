@@ -155,6 +155,9 @@ final class SelectionOverlayView: NSView {
     private(set) var selection: CGRect?
     let toolbar = ScreenshotToolbar()
     let options = AnnotationOptionsBar()
+    private let toolsContainer = AppKitGlass.makePassthroughContainer(spacing: 10)
+    private let toolsHost = PassthroughOverlayHostView()
+    private let dimensionBadge = SelectionDimensionBadge()
     private let chrome = SelectionChromeView()
     let magnifier = ScreenshotMagnifier()
     let shortcutCard = ScreenshotShortcutCard()
@@ -187,6 +190,7 @@ final class SelectionOverlayView: NSView {
             guard let self, self.selection == nil, self.drag == nil else { return }
             self.candidates = rects; self.candidateIndex = 0
             self.needsDisplay = true; self.chrome.needsDisplay = true
+            self.updateDimensionBadge()
         }
         canvas.clipsToBounds = true
         canvas.isHidden = true
@@ -206,14 +210,22 @@ final class SelectionOverlayView: NSView {
         chrome.frame = bounds
         chrome.autoresizingMask = [.width, .height]
         addSubview(chrome)
+        dimensionBadge.isHidden = true
+        addSubview(dimensionBadge)
+        toolsContainer.frame = bounds
+        toolsContainer.autoresizingMask = [.width, .height]
+        toolsHost.frame = bounds
+        toolsHost.autoresizingMask = [.width, .height]
+        AppKitGlass.setContent(toolsHost, in: toolsContainer)
         options.bind(to: canvas)
         options.isHidden = true
-        addSubview(options)
+        toolsHost.addSubview(options)
         toolbar.bind(to: canvas)
         toolbar.isHidden = true
         toolbar.onAction = { [weak self] action in self?.onAction?(action) }
         toolbar.onCancel = { [weak self] in self?.onCancel?() }
-        addSubview(toolbar)
+        toolsHost.addSubview(toolbar)
+        addSubview(toolsContainer)
         addSubview(shortcutCard)
         addSubview(magnifier)
         layoutAccessories()
@@ -265,26 +277,49 @@ final class SelectionOverlayView: NSView {
 
     func drawSelection() {
         guard let selection = selection ?? candidate else { return }
+        NSColor.white.withAlphaComponent(0.55).setStroke()
+        let innerBorder = NSBezierPath(rect: selection.insetBy(dx: 0.75, dy: 0.75))
+        innerBorder.lineWidth = 0.5
+        innerBorder.stroke()
+
         NSColor.controlAccentColor.setStroke()
         let border = NSBezierPath(rect: selection)
-        border.lineWidth = 1
+        border.lineWidth = 1.5
         border.stroke()
+
         for handle in self.selection == nil ? [] : SelectionHandle.allCases {
             let point = handle.point(in: selection)
-            let rect = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
-            NSColor.white.setFill(); rect.fill()
-            NSColor.controlAccentColor.setStroke(); NSBezierPath(rect: rect).stroke()
+            let rect = CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+            let knob = NSBezierPath(ovalIn: rect)
+            NSColor.white.setFill()
+            knob.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.controlAccentColor.setStroke()
+            let ring = NSBezierPath(ovalIn: rect)
+            ring.lineWidth = 1.5
+            ring.stroke()
         }
-        let label = message ?? "\(Int(selection.width)) × \(Int(selection.height)) pt"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
-        ]
-        let size = (label as NSString).size(withAttributes: attributes)
-        let labelRect = CGRect(x: min(max(selection.minX, 8), bounds.maxX - size.width - 24),
-            y: max(8, selection.minY - size.height - 12), width: size.width + 16, height: size.height + 8)
-        NSColor.black.withAlphaComponent(0.85).setFill()
-        NSBezierPath(roundedRect: labelRect, xRadius: 5, yRadius: 5).fill()
-        (label as NSString).draw(at: CGPoint(x: labelRect.minX + 8, y: labelRect.minY + 4), withAttributes: attributes)
+    }
+
+    private func updateDimensionBadge() {
+        guard let region = selection ?? candidate else {
+            dimensionBadge.isHidden = true
+            return
+        }
+        let label = message ?? "\(Int(region.width)) × \(Int(region.height)) pt"
+        dimensionBadge.update(text: label)
+        let size = dimensionBadge.preferredSize
+        let x = min(max(region.minX, 8), max(8, bounds.maxX - size.width - 8))
+        let y = max(8, region.minY - size.height - 8)
+        dimensionBadge.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        dimensionBadge.isHidden = false
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -356,6 +391,7 @@ final class SelectionOverlayView: NSView {
     private func changeCandidate(by step: Int) {
         candidateIndex = max(0, min(candidates.count - 1, candidateIndex + step))
         needsDisplay = true; chrome.needsDisplay = true
+        updateDimensionBadge()
     }
     override func rightMouseDown(with event: NSEvent) { onCancel?() }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
@@ -421,6 +457,7 @@ final class SelectionOverlayView: NSView {
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         chrome.needsDisplay = true
+        updateDimensionBadge()
         refreshAccessories()
     }
 
@@ -498,7 +535,7 @@ final class SelectionOverlayView: NSView {
     }
 
     func setBusy(_ busy: Bool) { isBusy = busy; toolbar.setBusy(busy); options.setBusy(busy); refreshAccessories() }
-    func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true }
+    func showMessage(_ message: String) { self.message = message; chrome.needsDisplay = true; updateDimensionBadge() }
 
     func releaseResources() {
         detector.cancel()
@@ -524,4 +561,54 @@ private final class SelectionChromeView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) { owner?.drawSelection() }
+}
+
+/// Floating Liquid Glass capsule displaying selection dimensions or status messages.
+@MainActor
+private final class SelectionDimensionBadge: NSView {
+    private let glassSurface: NSView
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        self.glassSurface = AppKitGlass.makeSurface(
+            cornerRadius: 13,
+            style: .regular,
+            fallbackMaterial: .hudWindow
+        )
+        super.init(frame: .zero)
+        glassSurface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassSurface)
+        NSLayoutConstraint.activate([
+            glassSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassSurface.topAnchor.constraint(equalTo: topAnchor),
+            glassSurface.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+
+        let container = NSView()
+        label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        label.textColor = .labelColor
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+        AppKitGlass.setContent(container, in: glassSurface)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    var preferredSize: CGSize {
+        let textSize = label.intrinsicContentSize
+        return CGSize(width: ceil(textSize.width) + 20, height: 26)
+    }
+
+    func update(text: String) {
+        guard label.stringValue != text else { return }
+        label.stringValue = text
+    }
 }
