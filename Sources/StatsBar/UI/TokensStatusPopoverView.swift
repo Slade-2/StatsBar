@@ -326,24 +326,10 @@ struct TokensStatusPopoverView: View {
     }
 
     private func resetText(_ date: Date?, now: Date) -> String {
-        guard let date else { return "重置时间未知" }
-        let totalMinutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
-        if totalMinutes < 60 { return "\(totalMinutes) 分钟后重置" }
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        if hours < 24 {
-            return minutes > 0 ? "\(hours) 小时 \(minutes) 分后重置" : "\(hours) 小时后重置"
-        }
-        let days = hours / 24
-        let remHours = hours % 24
-        return remHours > 0 ? "\(days) 天 \(remHours) 小时后重置" : "\(days) 天后重置"
+        TokenFormatting.relativeReset(date, now: now)
     }
 
     private func relativeTime(_ date: Date?, now: Date) -> String {
-        guard let date else { return "尚未扫描" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: now)
+        TokenFormatting.relativeTime(date, now: now)
     }
 }

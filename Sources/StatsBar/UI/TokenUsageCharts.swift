@@ -189,13 +189,25 @@ struct TokensMiniBarChart: View {
     }
 }
 
-/// Settings-page chart: the last 30 days as stacked bars with day and token
-/// axes and the same hover inspection used by the dashboard chart.
-struct TokensMonthlyBarChart: View {
+/// Settings-page stacked daily bar chart supporting 7-day, 30-day, and
+/// month-to-date ranges with adaptive X-axis stride and Liquid Glass hover tooltip.
+struct TokensDailyBarChart: View {
     let days: [TokenDayUsage]
+    var xAxisStride: Int? = nil
     @State private var hoveredDay: TokenDayUsage?
 
     private static let tooltipWidth: CGFloat = 148
+
+    private var resolvedStride: Int {
+        if let xAxisStride { return max(1, xAxisStride) }
+        if days.count <= 8 { return 1 }
+        if days.count <= 16 { return 2 }
+        return 5
+    }
+
+    private var barCornerRadius: CGFloat {
+        days.count <= 10 ? 3 : 2
+    }
 
     var body: some View {
         Chart {
@@ -208,7 +220,7 @@ struct TokensMonthlyBarChart: View {
                             y: .value("Tokens", value)
                         )
                         .foregroundStyle(by: .value("提供方", group.title))
-                        .cornerRadius(2)
+                        .cornerRadius(barCornerRadius)
                     }
                 }
             }
@@ -223,7 +235,7 @@ struct TokensMonthlyBarChart: View {
         .chartXScale(domain: xDomain)
         .chartYScale(domain: 0...yUpperBound)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: 5)) { value in
+            AxisMarks(values: .stride(by: .day, count: resolvedStride)) { value in
                 AxisGridLine()
                 AxisValueLabel {
                     if let date = value.as(Date.self) {
@@ -296,16 +308,18 @@ struct TokensMonthlyBarChart: View {
                 .foregroundStyle(.secondary)
             ForEach(TokenProviderGroup.allCases, id: \.self) { group in
                 let value = day.total(for: group)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(TokenUsageTheme.color(for: group))
-                        .frame(width: 6, height: 6)
-                    Text(group.title)
-                    Spacer(minLength: 6)
-                    Text(TokenFormatting.tokens(value))
-                        .monospacedDigit()
+                if value > 0 || group != .other {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(TokenUsageTheme.color(for: group))
+                            .frame(width: 6, height: 6)
+                        Text(group.title)
+                        Spacer(minLength: 6)
+                        Text(TokenFormatting.tokens(value))
+                            .monospacedDigit()
+                    }
+                    .font(.system(size: 10))
                 }
-                .font(.system(size: 10))
             }
             Divider()
             HStack(spacing: 6) {
@@ -349,3 +363,5 @@ struct TokensMonthlyBarChart: View {
         return max(Double(maximum) * 1.1, 1)
     }
 }
+
+typealias TokensMonthlyBarChart = TokensDailyBarChart
