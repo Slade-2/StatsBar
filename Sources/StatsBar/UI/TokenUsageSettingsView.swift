@@ -96,6 +96,9 @@ struct TokenUsageSettingsView: View {
         .onAppear {
             if store.settings.tokenUsageEnabled {
                 tokenUsage.scanNow()
+                if store.settings.antigravityUsageEnabled {
+                    tokenUsage.refreshAntigravityQuotaIfStale()
+                }
             }
         }
         .alert("确认重新全量扫描日志？", isPresented: $isConfirmingRescan) {
@@ -151,16 +154,19 @@ struct TokenUsageSettingsView: View {
 
     private func headerSubtitle(now: Date, runningCount: Int) -> String {
         guard store.settings.tokenUsageEnabled else {
-            return "监控已暂停 · 仅展示历史已采集数据（全程只读本地文件）"
+            return "监控已暂停 · 仅展示历史已采集数据"
         }
         if tokenUsage.isScanning {
-            return "正在增量同步本地 Codex 会话日志…"
+            return "正在增量同步本地会话日志…"
         }
         let syncText = "上次同步：\(TokenFormatting.relativeTime(tokenUsage.snapshot.stats.lastScanAt, now: now))"
+        let sourceNote = store.settings.antigravityUsageEnabled
+            ? "本地日志 + agy 额度"
+            : "全程只读本地日志"
         if runningCount > 0 {
-            return "\(runningCount) 个会话运行中 · \(syncText) · 全程只读本地日志"
+            return "\(runningCount) 个会话运行中 · \(syncText) · \(sourceNote)"
         }
-        return "\(syncText) · 全程只读本地日志"
+        return "\(syncText) · \(sourceNote)"
     }
 
     private func tabBar(runningCount: Int) -> some View {
@@ -224,6 +230,9 @@ struct TokenUsageSettingsView: View {
             TokenUsageOverviewTab(
                 snapshot: tokenUsage.snapshot,
                 quotaThreshold: store.settings.tokenUsageQuotaAlertThreshold,
+                antigravityEnabled: store.settings.tokenUsageEnabled && store.settings.antigravityUsageEnabled,
+                isFetchingAntigravityQuota: tokenUsage.isFetchingAntigravityQuota,
+                antigravityQuotaError: tokenUsage.antigravityQuotaError,
                 now: now,
                 selectedRange: $selectedRange,
                 onOpenSettings: { selectedTab = .settings }

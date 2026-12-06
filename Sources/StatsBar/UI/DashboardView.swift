@@ -234,6 +234,7 @@ struct DashboardTokensCard: View {
         let parts = TokenFormatting.tokensParts(today.total.counts.total)
         let deepseek = today.totals(for: .deepseek).counts
         let gpt = today.totals(for: .gpt).counts
+        let antigravity = today.totals(for: .antigravity).counts
         let other = today.totals(for: .other).counts
         let gptQuotaSuffix = snapshot.rateLimit?.primaryRemainingPercent.map { remaining in
             "额度剩 \(TokenFormatting.usedPercent(remaining))"
@@ -260,6 +261,12 @@ struct DashboardTokensCard: View {
                             value: TokenFormatting.tokens(gpt.total),
                             suffix: gptQuotaSuffix
                         )
+                        if antigravity.total > 0 {
+                            DashboardDetailRow(
+                                label: "Antigravity",
+                                value: TokenFormatting.tokens(antigravity.total)
+                            )
+                        }
                         if other.total > 0 {
                             DashboardDetailRow(
                                 label: "其他",

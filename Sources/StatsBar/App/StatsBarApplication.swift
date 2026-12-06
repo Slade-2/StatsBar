@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         mouseController.refresh()
+        tokenUsageStore.refreshAntigravityQuotaIfStale()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

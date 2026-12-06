@@ -14,6 +14,7 @@ struct TokenUsagePreferencesTab: View {
 
         VStack(alignment: .leading, spacing: GlassSpacing.sectionGap) {
             monitoringSection(isEnabled: isEnabled)
+            antigravitySection(isEnabled: isEnabled)
             alertSection(isEnabled: isEnabled)
             sourceSection(isEnabled: isEnabled)
         }
@@ -24,13 +25,13 @@ struct TokenUsagePreferencesTab: View {
         GlassSection(
             "监控与状态栏",
             footer: isEnabled
-                ? "开启后每 60 秒增量扫描一次本地 Codex 日志；切入仪表盘或本页时会自动补扫一次。"
-                : "停用后停止后台扫描，并从仪表盘隐藏 Tokens 卡片（历史已聚合统计仍保留只读查看）。"
+                ? "开启后每 60 秒增量扫描一次本地会话日志；切入仪表盘或本页时会自动补扫一次。"
+                : "停用后停止后台扫描与额度轮询，并从仪表盘隐藏 Tokens 卡片（历史已聚合统计仍保留只读查看）。"
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 GlassSettingRow(
                     "启用 Tokens 用量监控",
-                    subtitle: "只读解析本机 Codex 会话日志，不联网、不调用外部 API",
+                    subtitle: "增量解析本机 Codex 与 Antigravity 会话日志，汇总每日消耗与会话明细",
                     symbolName: "chart.bar.xaxis",
                     accent: GlassPalette.tokensAccent(for: colorScheme)
                 ) {
@@ -54,6 +55,91 @@ struct TokenUsagePreferencesTab: View {
                 .glassSectionDisabled(!isEnabled)
             }
         }
+    }
+
+    private func antigravitySection(isEnabled: Bool) -> some View {
+        let antigravityEnabled = store.settings.antigravityUsageEnabled
+        let antigravityAccent = GlassPalette.antigravityAccent(for: colorScheme)
+        let quota = tokenUsage.antigravityQuota
+
+        return GlassSection(
+            "Antigravity 监控",
+            footer: "消耗量只读 ~/.gemini/antigravity-cli/brain 下的 transcript.jsonl（仅覆盖保留会话）；额度通过 agy usage 获取，每 15 分钟自动刷新，窗口重新激活且距上次成功超过 5 分钟时补刷。Antigravity 费用按 Gemini 4 API 价估算，非订阅实际账单。"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                GlassSettingRow(
+                    "启用 Antigravity 监控",
+                    subtitle: "扫描 Antigravity CLI 消耗日志并定期查询订阅剩余额度",
+                    symbolName: "sparkles",
+                    accent: antigravityAccent
+                ) {
+                    Toggle("启用 Antigravity 监控", isOn: binding(\.antigravityUsageEnabled))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    GlassSectionDivider()
+
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("订阅额度来源：agy usage")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                if let quota, quota.isStale {
+                                    GlassStatusBadge(
+                                        text: "已过期",
+                                        symbolName: "exclamationmark.triangle.fill",
+                                        tone: .warning
+                                    )
+                                }
+                            }
+                            Text(antigravityQuotaStatusText(quota: quota))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            tokenUsage.refreshAntigravityQuota()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if tokenUsage.isFetchingAntigravityQuota {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                Text(tokenUsage.isFetchingAntigravityQuota ? "刷新中…" : "手动刷新额度")
+                            }
+                        }
+                        .controlSize(.small)
+                        .glassActionButton()
+                        .disabled(!isEnabled || !antigravityEnabled || tokenUsage.isFetchingAntigravityQuota)
+                    }
+                }
+                .glassSectionDisabled(!antigravityEnabled)
+            }
+            .glassSectionDisabled(!isEnabled)
+        }
+    }
+
+    private func antigravityQuotaStatusText(quota: AntigravityQuotaSnapshot?) -> String {
+        if let quota {
+            let timeText = TokenFormatting.dateTime(quota.fetchedAt)
+            if quota.isStale {
+                let reason = quota.lastError.map { "（\($0)）" } ?? ""
+                return "上次成功：\(timeText) · 已过期\(reason) · 15 分钟自动重试"
+            }
+            return "上次刷新：\(timeText) · 每 15 分钟自动刷新"
+        }
+        if let error = tokenUsage.antigravityQuotaError {
+            return "刷新失败：\(error) · 每 15 分钟自动重试"
+        }
+        return "尚未获取额度 · 每 15 分钟自动刷新"
     }
 
     private func alertSection(isEnabled: Bool) -> some View {
@@ -134,7 +220,7 @@ struct TokenUsagePreferencesTab: View {
                         Image(systemName: "folder")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
-                        Text("~/.codex/sessions · ~/.codex/archived_sessions")
+                        Text("~/.codex/sessions · ~/.gemini/antigravity-cli/brain")
                             .font(.system(size: 11.5, design: .monospaced))
                             .textSelection(.enabled)
                             .lineLimit(1)

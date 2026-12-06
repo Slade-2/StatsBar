@@ -1,13 +1,15 @@
 import Foundation
 
-/// Incremental scanner for `~/.codex/sessions/**/*.jsonl` and
-/// `~/.codex/archived_sessions/**/*.jsonl`.
+/// Incremental scanner for Codex session logs (`~/.codex/sessions/**/*.jsonl`,
+/// `~/.codex/archived_sessions/**/*.jsonl`) and Antigravity CLI transcripts
+/// (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`).
 ///
 /// Steady-state scans only `stat` every file; a changed file is read from its
-/// stored offset, adjacent `token_count` snapshots are diffed and the deltas
-/// are upserted into `token_usage_daily` keyed by local day + provider +
-/// model. Runs on a private serial utility queue; database access goes through
-/// HistoryStore, which serializes on its own connection queue.
+/// stored offset, deltas are upserted into `token_usage_daily` keyed by local
+/// day + provider + model, and Antigravity steps are deduplicated by
+/// `(session_id, step_index)`. Runs on a private serial utility queue;
+/// database access goes through HistoryStore, which serializes on its own
+/// connection queue.
 final class TokenUsageScanner {
     struct Outcome {
         var newestRateLimit: RateLimitSnapshot?
@@ -39,16 +41,25 @@ final class TokenUsageScanner {
 
     private let historyStore: HistoryStore
     private let roots: [URL]
+    private let antigravityRoot: URL
     private let threadTitles = CodexThreadTitleLookup()
+    private let antigravityTitles: AntigravityTitleLookup
     private let queue = DispatchQueue(
         label: "com.example.StatsBar.tokenscan",
         qos: .utility
     )
     private let fileManager = FileManager.default
 
-    init(historyStore: HistoryStore, roots: [URL]? = nil) {
+    init(
+        historyStore: HistoryStore,
+        roots: [URL]? = nil,
+        antigravityRoot: URL? = nil,
+        antigravityTitles: AntigravityTitleLookup? = nil
+    ) {
         self.historyStore = historyStore
         self.roots = roots ?? Self.defaultRoots()
+        self.antigravityRoot = antigravityRoot ?? Self.defaultAntigravityRoot()
+        self.antigravityTitles = antigravityTitles ?? AntigravityTitleLookup()
     }
 
     static func defaultRoots() -> [URL] {
@@ -59,16 +70,21 @@ final class TokenUsageScanner {
         ]
     }
 
+    static func defaultAntigravityRoot() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+    }
+
     /// `reset` clears scan state and aggregates first (the settings page's
     /// "rescan" button); completion runs on the main queue.
-    func scan(reset: Bool, completion: @escaping (Outcome) -> Void) {
+    func scan(reset: Bool, includeAntigravity: Bool = true, completion: @escaping (Outcome) -> Void) {
         queue.async {
-            let outcome = self.performScan(reset: reset)
+            let outcome = self.performScan(reset: reset, includeAntigravity: includeAntigravity)
             DispatchQueue.main.async { completion(outcome) }
         }
     }
 
-    private func performScan(reset: Bool) -> Outcome {
+    private func performScan(reset: Bool, includeAntigravity: Bool) -> Outcome {
         if reset {
             historyStore.resetTokenUsage()
         }
@@ -80,9 +96,20 @@ final class TokenUsageScanner {
         }
 
         let storedStates = historyStore.loadTokenScanStates()
+        let antigravityPrefix = antigravityRoot.standardizedFileURL.path + "/"
+        var codexStoredStates: [String: TokenScanStateRecord] = [:]
+        var antigravityStoredStates: [String: TokenScanStateRecord] = [:]
+        for (path, state) in storedStates {
+            if path.hasPrefix(antigravityPrefix) {
+                antigravityStoredStates[path] = state
+            } else {
+                codexStoredStates[path] = state
+            }
+        }
+
         let presentPaths = Set(files.map(\.path))
-        let (states, removedPaths) = reconcileStates(
-            storedStates,
+        let (states, codexRemovedPaths) = reconcileStates(
+            codexStoredStates,
             files: files,
             presentPaths: presentPaths
         )
@@ -91,6 +118,8 @@ final class TokenUsageScanner {
         var costs: [TokenUsageKey: Double] = [:]
         var sessions: [String: SessionAccumulator] = [:]
         var updatedStates: [TokenScanStateRecord] = []
+        var removedPaths = codexRemovedPaths
+        var antigravitySteps: [(sessionID: String, stepIndex: Int)] = []
         var outcome = Outcome()
 
         for url in files {
@@ -107,16 +136,47 @@ final class TokenUsageScanner {
             updatedStates.append(state)
         }
 
+        var antigravitySessions: [String: SessionAccumulator] = [:]
+        if includeAntigravity {
+            let agFiles = discoverAntigravityFiles()
+            let agPresentPaths = Set(agFiles.map { $0.url.path })
+            for path in antigravityStoredStates.keys where !agPresentPaths.contains(path) {
+                removedPaths.append(path)
+            }
+            for entry in agFiles {
+                guard let state = processAntigravityFile(
+                    at: entry.url,
+                    sessionID: entry.sessionID,
+                    previous: antigravityStoredStates[entry.url.path],
+                    deltas: &deltas,
+                    costs: &costs,
+                    sessions: &antigravitySessions,
+                    newSteps: &antigravitySteps
+                ) else {
+                    continue
+                }
+                updatedStates.append(state)
+            }
+        }
+
         let authoritativeTitles = threadTitles.titles(for: Set(sessions.keys))
-        let sessionRecords = sessions.map { id, session in
+        var sessionRecords = sessions.map { id, session in
             session.record(id: id, preferredTitle: authoritativeTitles[id])
         }
+        if !antigravitySessions.isEmpty {
+            let agSummaryTitles = antigravityTitles.titles(for: Set(antigravitySessions.keys))
+            sessionRecords.append(contentsOf: antigravitySessions.map { id, session in
+                session.record(id: id, preferredTitle: agSummaryTitles[id])
+            })
+        }
+
         historyStore.applyTokenScan(
             deltas: deltas,
             costs: costs,
             sessionRecords: sessionRecords,
             updatedStates: updatedStates,
-            removedPaths: removedPaths
+            removedPaths: removedPaths,
+            antigravitySteps: antigravitySteps
         )
         if storedStates.isEmpty {
             historyStore.completeTokenSessionBackfill()
@@ -180,6 +240,189 @@ final class TokenUsageScanner {
             }
         }
         return files.sorted { $0.path < $1.path }
+    }
+
+    /// Discovers only `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`.
+    /// Never reads `transcript_full.jsonl`, `chunks/`, or other `~/.gemini/antigravity*` trees.
+    private func discoverAntigravityFiles() -> [(sessionID: String, url: URL)] {
+        let root = antigravityRoot.standardizedFileURL
+        guard let children = try? fileManager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        var results: [(sessionID: String, url: URL)] = []
+        for directory in children {
+            guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                continue
+            }
+            let sessionID = directory.lastPathComponent
+            let transcriptURL = directory
+                .appendingPathComponent(".system_generated", isDirectory: true)
+                .appendingPathComponent("logs", isDirectory: true)
+                .appendingPathComponent("transcript.jsonl", isDirectory: false)
+                .standardizedFileURL
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: transcriptURL.path, isDirectory: &isDirectory),
+               !isDirectory.boolValue {
+                results.append((sessionID: sessionID, url: transcriptURL))
+            }
+        }
+        return results.sorted { $0.url.path < $1.url.path }
+    }
+
+    private func processAntigravityFile(
+        at url: URL,
+        sessionID: String,
+        previous: TokenScanStateRecord?,
+        deltas: inout [TokenUsageKey: TokenUsageCounts],
+        costs: inout [TokenUsageKey: Double],
+        sessions: inout [String: SessionAccumulator],
+        newSteps: inout [(sessionID: String, stepIndex: Int)]
+    ) -> TokenScanStateRecord? {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = (attributes[.size] as? NSNumber)?.int64Value,
+              let modified = attributes[.modificationDate] as? Date else {
+            return nil
+        }
+        let mtime = modified.timeIntervalSince1970
+
+        var state = previous ?? TokenScanStateRecord(path: url.path)
+        if let previous, previous.size == size, previous.mtime == mtime {
+            return nil
+        }
+
+        var startOffset = state.offset
+        if size < startOffset {
+            startOffset = 0
+        }
+
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        if startOffset > 0 {
+            try? handle.seek(toOffset: UInt64(startOffset))
+        }
+
+        var seenSteps = historyStore.loadAntigravitySeenSteps(for: sessionID)
+        var framer = JSONLLineFramer()
+        var finalSize = size
+        var finalMtime = mtime
+        var fallbackTitle: String?
+
+        for _ in 0..<Self.maximumReloadAttempts {
+            while let chunk = try? handle.read(upToCount: Self.readChunkSize),
+                  !chunk.isEmpty {
+                framer.consume(chunk) { line in
+                    self.applyAntigravity(
+                        line,
+                        sessionID: sessionID,
+                        state: &state,
+                        seenSteps: &seenSteps,
+                        newSteps: &newSteps,
+                        deltas: &deltas,
+                        costs: &costs,
+                        sessions: &sessions,
+                        fallbackTitle: &fallbackTitle
+                    )
+                }
+            }
+
+            guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+                  let currentSize = (attributes[.size] as? NSNumber)?.int64Value else {
+                break
+            }
+            finalSize = currentSize
+            if let modified = attributes[.modificationDate] as? Date {
+                finalMtime = modified.timeIntervalSince1970
+            }
+            if currentSize <= startOffset + Int64(framer.consumedBytes) {
+                break
+            }
+        }
+
+        state.provider = TokenProviderGroup.antigravity.rawValue
+        state.offset = startOffset + Int64(framer.consumedBytes)
+        state.size = finalSize
+        state.mtime = finalMtime
+        return state
+    }
+
+    private func applyAntigravity(
+        _ line: Data,
+        sessionID: String,
+        state: inout TokenScanStateRecord,
+        seenSteps: inout Set<Int>,
+        newSteps: inout [(sessionID: String, stepIndex: Int)],
+        deltas: inout [TokenUsageKey: TokenUsageCounts],
+        costs: inout [TokenUsageKey: Double],
+        sessions: inout [String: SessionAccumulator],
+        fallbackTitle: inout String?
+    ) {
+        switch AntigravityLogParser.parse(line: line) {
+        case .userInput(let title):
+            if fallbackTitle == nil {
+                fallbackTitle = title
+                if var session = sessions[sessionID], session.title == sessionID {
+                    session.title = title
+                    sessions[sessionID] = session
+                }
+            }
+
+        case .usage(let stepIndex, let model, let counts, let timestamp):
+            guard seenSteps.insert(stepIndex).inserted else {
+                return
+            }
+            newSteps.append((sessionID: sessionID, stepIndex: stepIndex))
+            state.events += 1
+            state.hasUsage = true
+            state.provider = TokenProviderGroup.antigravity.rawValue
+            if model != AntigravityModelNormalizer.unknownModel {
+                state.model = model
+            }
+
+            let eventAt = timestamp ?? Date()
+            let day = TokenUsageDay.string(from: eventAt)
+            let key = TokenUsageKey(
+                day: day,
+                provider: .antigravity,
+                model: model
+            )
+            deltas[key, default: .zero] += counts
+            if let cost = TokenPricing.estimatedCost(counts, model: model, at: eventAt) {
+                costs[key, default: 0] += cost
+            }
+
+            let preferredModel = model != AntigravityModelNormalizer.unknownModel
+                ? model
+                : (state.model.isEmpty ? AntigravityModelNormalizer.unknownModel : state.model)
+            var session = sessions[sessionID] ?? SessionAccumulator(
+                provider: TokenProviderGroup.antigravity.rawValue,
+                model: preferredModel,
+                title: fallbackTitle ?? sessionID,
+                totalTokens: 0,
+                firstEventAt: eventAt,
+                lastEventAt: eventAt
+            )
+            session.provider = TokenProviderGroup.antigravity.rawValue
+            if preferredModel != AntigravityModelNormalizer.unknownModel {
+                session.model = preferredModel
+            }
+            if let fallbackTitle, session.title == sessionID {
+                session.title = fallbackTitle
+            }
+            session.totalTokens += Int64(counts.total)
+            session.firstEventAt = min(session.firstEventAt, eventAt)
+            session.lastEventAt = max(session.lastEventAt, eventAt)
+            sessions[sessionID] = session
+
+        case nil:
+            break
+        }
     }
 
     /// Returns the updated state when the file was touched, or nil when the
