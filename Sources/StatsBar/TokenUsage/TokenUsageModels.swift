@@ -79,6 +79,13 @@ struct TokenUsageCounts: Equatable {
         input == 0 && cached == 0 && output == 0 && reasoning == 0 && total == 0
     }
 
+    /// Fraction of total input tokens served from prompt cache (`cached / (input + cached)`).
+    var cacheHitRate: Double? {
+        let totalInput = input + cached
+        guard totalInput > 0 else { return nil }
+        return Double(cached) / Double(totalInput)
+    }
+
     static func + (lhs: TokenUsageCounts, rhs: TokenUsageCounts) -> TokenUsageCounts {
         TokenUsageCounts(
             input: lhs.input + rhs.input,
@@ -308,13 +315,18 @@ struct TokenUsageSnapshot {
     var last7Days = TokenRangeSummary()
     var last30Days = TokenRangeSummary()
     var monthToDate = TokenRangeSummary()
+    var days7: [TokenDayUsage] = []
     var days14: [TokenDayUsage] = []
     var days30: [TokenDayUsage] = []
+    var daysMonth: [TokenDayUsage] = []
     var activity = TokenUsageActivity()
+    var modelsToday: [TokenModelUsage] = []
+    var models7: [TokenModelUsage] = []
     var models30: [TokenModelUsage] = []
     var modelsMonth: [TokenModelUsage] = []
     var stats = TokenUsageScanStats.empty
     var rateLimit: RateLimitSnapshot?
+    var alertState = UsageAlertEvaluator.State.inactive
     var isAlerting = false
 
     static let empty = TokenUsageSnapshot()
@@ -340,23 +352,40 @@ struct TokenUsageSnapshot {
         var snapshot = TokenUsageSnapshot()
         snapshot.stats = stats
         snapshot.rateLimit = rateLimit
-        snapshot.today = summary(rows: dailyRows.filter { $0.day == todayDay })
-        snapshot.last7Days = summary(rows: dailyRows.filter { $0.day >= start7 })
-        snapshot.last30Days = summary(rows: dailyRows.filter { $0.day >= start30 })
-        let monthStart = TokenUsageDay.string(
-            from: calendar.dateInterval(of: .month, for: now)?.start ?? now,
-            calendar: calendar
+        let todayRows = dailyRows.filter { $0.day == todayDay }
+        let last7Rows = dailyRows.filter { $0.day >= start7 }
+        let last30Rows = dailyRows.filter { $0.day >= start30 }
+        snapshot.today = summary(rows: todayRows)
+        snapshot.last7Days = summary(rows: last7Rows)
+        snapshot.last30Days = summary(rows: last30Rows)
+        let monthStartDate = calendar.startOfDay(
+            for: calendar.dateInterval(of: .month, for: now)?.start ?? now
         )
+        let todayStartDate = calendar.startOfDay(for: now)
+        let monthStart = TokenUsageDay.string(from: monthStartDate, calendar: calendar)
         let monthRows = dailyRows.filter { $0.day >= monthStart }
+        let monthDayCount = max(
+            1,
+            (calendar.dateComponents([.day], from: monthStartDate, to: todayStartDate).day ?? 0) + 1
+        )
         snapshot.monthToDate = summary(rows: monthRows)
         snapshot.days14 = daySeries(dailyRows: dailyRows, days: 14, now: now, calendar: calendar)
+        snapshot.days7 = Array(snapshot.days14.suffix(7))
         snapshot.days30 = daySeries(dailyRows: dailyRows, days: 30, now: now, calendar: calendar)
+        snapshot.daysMonth = daySeries(
+            dailyRows: dailyRows,
+            days: monthDayCount,
+            now: now,
+            calendar: calendar
+        )
         snapshot.activity = activitySummary(
             dailyTotals: activityDailyTotals,
             now: now,
             calendar: calendar
         )
-        snapshot.models30 = modelRows(rows: dailyRows.filter { $0.day >= start30 })
+        snapshot.modelsToday = modelRows(rows: todayRows)
+        snapshot.models7 = modelRows(rows: last7Rows)
+        snapshot.models30 = modelRows(rows: last30Rows)
         snapshot.modelsMonth = modelRowsByModel(rows: monthRows)
         return snapshot
     }
@@ -624,6 +653,47 @@ enum TokenFormatting {
         return String(format: "%.1f%%", clamped)
     }
 
+    static func cacheHitPercent(_ rate: Double?) -> String {
+        guard let rate else { return "—" }
+        let clamped = min(max(rate * 100, 0), 100)
+        return "\(Int(clamped.rounded()))%"
+    }
+
+    static func relativeReset(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "重置时间未知" }
+        let totalMinutes = max(0, Int(ceil(date.timeIntervalSince(now) / 60)))
+        if totalMinutes < 60 { return "\(totalMinutes) 分钟后重置" }
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours < 24 {
+            return minutes > 0 ? "\(hours) 小时 \(minutes) 分后重置" : "\(hours) 小时后重置"
+        }
+        let days = hours / 24
+        let remHours = hours % 24
+        return remHours > 0 ? "\(days) 天 \(remHours) 小时后重置" : "\(days) 天后重置"
+    }
+
+    static func sessionDuration(from start: Date, to end: Date) -> String? {
+        let seconds = end.timeIntervalSince(start)
+        guard seconds >= 1 else { return nil }
+        let minutes = Int(seconds / 60)
+        if minutes < 1 { return "< 1 分钟" }
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let hours = minutes / 60
+        let remMinutes = minutes % 60
+        if hours < 24 {
+            return remMinutes > 0 ? "\(hours) 小时 \(remMinutes) 分" : "\(hours) 小时"
+        }
+        let days = hours / 24
+        let remHours = hours % 24
+        return remHours > 0 ? "\(days) 天 \(remHours) 小时" : "\(days) 天"
+    }
+
+    static func relativeTime(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "尚未扫描" }
+        return relativeDateFormatter.localizedString(for: date, relativeTo: now)
+    }
+
     /// "5 小时" / "7 天" / "30 分钟"
     static func windowLabel(minutes: Int?) -> String? {
         guard let minutes, minutes > 0 else { return nil }
@@ -643,6 +713,13 @@ enum TokenFormatting {
     static func dayLabel(_ date: Date) -> String {
         dayFormatter.string(from: date)
     }
+
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.unitsStyle = .full
+        return formatter
+    }()
 
     private static let dateTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()

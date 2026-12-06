@@ -55,9 +55,10 @@ final class TokenUsageStore: ObservableObject {
         }
 
         if alertSettingsChanged {
-            let isAlerting = evaluateAlert(for: snapshot)
-            if snapshot.isAlerting != isAlerting {
-                snapshot.isAlerting = isAlerting
+            let alertState = evaluateAlert(for: snapshot)
+            if snapshot.alertState != alertState || snapshot.isAlerting != alertState.isAlerting {
+                snapshot.alertState = alertState
+                snapshot.isAlerting = alertState.isAlerting
             }
         }
     }
@@ -131,12 +132,14 @@ final class TokenUsageStore: ObservableObject {
             now: now,
             calendar: calendar
         )
-        next.isAlerting = evaluateAlert(for: next)
+        let alertState = evaluateAlert(for: next)
+        next.alertState = alertState
+        next.isAlerting = alertState.isAlerting
         snapshot = next
         recentSessions = historyStore.tokenSessions(limit: 300)
     }
 
-    private func evaluateAlert(for snapshot: TokenUsageSnapshot) -> Bool {
+    private func evaluateAlert(for snapshot: TokenUsageSnapshot) -> UsageAlertEvaluator.State {
         var dailyTotals: [Int: Int64] = [:]
         for (offset, day) in snapshot.days14.suffix(8).reversed().enumerated()
             where !day.totalsByGroup.isEmpty {
@@ -151,7 +154,7 @@ final class TokenUsageStore: ObservableObject {
             wasQuotaAlerting: isQuotaAlerting
         )
         isQuotaAlerting = state.isQuotaAlerting
-        return state.isAlerting
+        return state
     }
 
     private func startTimer() {
