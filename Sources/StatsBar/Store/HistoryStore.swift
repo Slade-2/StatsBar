@@ -578,6 +578,15 @@ final class HistoryStore: ObservableObject {
             );
             """
         )
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS token_antigravity_steps (
+                session_id TEXT NOT NULL,
+                step_index INTEGER NOT NULL,
+                PRIMARY KEY (session_id, step_index)
+            );
+            """
+        )
 
         // Aggregates written before scan-time cost accumulation lack the
         // cost_usd column and hold no per-event costs: clear them once so
@@ -959,14 +968,35 @@ extension HistoryStore {
         }
     }
 
+    func loadAntigravitySeenSteps(for sessionID: String) -> Set<Int> {
+        syncDatabaseQueue {
+            guard let database else { return [] }
+            let sql = "SELECT step_index FROM token_antigravity_steps WHERE session_id = ?1;"
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                return []
+            }
+            defer { sqlite3_finalize(statement) }
+            bindText(sessionID, at: 1, in: statement)
+
+            var steps = Set<Int>()
+            while sqlite3_step(statement) == SQLITE_ROW {
+                steps.insert(Int(sqlite3_column_int64(statement, 0)))
+            }
+            return steps
+        }
+    }
+
     func applyTokenScan(
         deltas: [TokenUsageKey: TokenUsageCounts],
         costs: [TokenUsageKey: Double],
         sessionRecords: [TokenSessionRecord],
         updatedStates: [TokenScanStateRecord],
-        removedPaths: [String]
+        removedPaths: [String],
+        antigravitySteps: [(sessionID: String, stepIndex: Int)] = []
     ) {
-        guard !deltas.isEmpty || !sessionRecords.isEmpty || !updatedStates.isEmpty || !removedPaths.isEmpty else {
+        guard !deltas.isEmpty || !sessionRecords.isEmpty || !updatedStates.isEmpty || !removedPaths.isEmpty || !antigravitySteps.isEmpty else {
             return
         }
         syncDatabaseQueue {
@@ -978,6 +1008,7 @@ extension HistoryStore {
                     try pruneTokenSessions(now: Date())
                     try upsertTokenScanStates(updatedStates)
                     try deleteTokenScanStates(removedPaths)
+                    try insertAntigravitySeenSteps(antigravitySteps)
                 }
             } catch {
                 recoverDatabase()
@@ -1080,6 +1111,7 @@ extension HistoryStore {
                     try execute("DELETE FROM token_scan_state;")
                     try execute("DELETE FROM token_meta WHERE key NOT IN ('pricing_v2', 'pricing_v3');")
                     try execute("DELETE FROM token_sessions;")
+                    try execute("DELETE FROM token_antigravity_steps;")
                 }
             } catch {
                 recoverDatabase()
@@ -1208,9 +1240,12 @@ extension HistoryStore {
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ON CONFLICT(session_id) DO UPDATE SET
             provider = excluded.provider,
-            model = excluded.model,
+            model = CASE
+                WHEN excluded.model != '' AND excluded.model != '未知模型'
+                THEN excluded.model ELSE token_sessions.model END,
             title = CASE
-                WHEN token_sessions.title LIKE '会话 %' AND excluded.title NOT LIKE '会话 %'
+                WHEN (token_sessions.title = '' OR token_sessions.title = token_sessions.session_id OR token_sessions.title LIKE '会话 %')
+                     AND excluded.title != '' AND excluded.title != excluded.session_id AND excluded.title NOT LIKE '会话 %'
                 THEN excluded.title ELSE token_sessions.title END,
             total_tokens = token_sessions.total_tokens + excluded.total_tokens,
             first_event_at = MIN(token_sessions.first_event_at, excluded.first_event_at),
@@ -1340,6 +1375,29 @@ extension HistoryStore {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
             bindText(path, at: 1, in: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentError()
+            }
+        }
+    }
+
+    private func insertAntigravitySeenSteps(_ steps: [(sessionID: String, stepIndex: Int)]) throws {
+        guard !steps.isEmpty else { return }
+        guard let database else { throw HistoryStoreError.noDatabase }
+
+        let sql = "INSERT OR IGNORE INTO token_antigravity_steps (session_id, step_index) VALUES (?1, ?2);"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentError()
+        }
+        defer { sqlite3_finalize(statement) }
+
+        for step in steps {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(step.sessionID, at: 1, in: statement)
+            sqlite3_bind_int64(statement, 2, Int64(step.stepIndex))
             guard sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentError()
             }

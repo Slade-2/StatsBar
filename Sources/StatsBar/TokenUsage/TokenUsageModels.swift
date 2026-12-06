@@ -1,12 +1,14 @@
 import Foundation
 
 /// Provider bucket used across the Tokens feature. Grouping follows the spec:
-/// `model_provider` wins ("deepseek" / "openai"), then the model-name prefix
-/// fallback (deepseek* / gpt* / o* / codex*), everything else lands in "other"
-/// and stays visible as its own row (counted into every total).
+/// `model_provider` wins ("antigravity" / "deepseek" / "openai"), then the
+/// model-name prefix fallback (deepseek* / gpt* / o* / codex*), everything
+/// else lands in "other" and stays visible as its own row (counted into every
+/// total).
 enum TokenProviderGroup: String, CaseIterable, Codable, Identifiable {
     case deepseek
     case gpt
+    case antigravity
     case other
 
     var id: String { rawValue }
@@ -17,6 +19,8 @@ enum TokenProviderGroup: String, CaseIterable, Codable, Identifiable {
             return "DeepSeek"
         case .gpt:
             return "ChatGPT"
+        case .antigravity:
+            return "Antigravity"
         case .other:
             return "其他"
         }
@@ -24,6 +28,10 @@ enum TokenProviderGroup: String, CaseIterable, Codable, Identifiable {
 
     init(provider: String?, model: String?) {
         let providerText = (provider ?? "").lowercased()
+        if providerText.contains("antigravity") {
+            self = .antigravity
+            return
+        }
         if providerText.contains("deepseek") {
             self = .deepseek
             return
@@ -187,6 +195,31 @@ struct RateLimitSnapshot: Codable, Equatable {
     }
 }
 
+/// One quota bucket from `agy usage --output-format json`.
+struct AntigravityQuotaBucket: Codable, Equatable, Identifiable {
+    var id: String
+    var window: String
+    var remainingPercent: Double
+    var resetsAt: Date?
+}
+
+/// Latest Antigravity quota reading, persisted as JSON in UserDefaults.
+/// Failed refreshes keep the previous reading and set `isStale = true`.
+struct AntigravityQuotaSnapshot: Codable, Equatable {
+    var buckets: [AntigravityQuotaBucket]
+    var fetchedAt: Date
+    var isStale: Bool = false
+    var lastError: String? = nil
+
+    var hasBuckets: Bool {
+        !buckets.isEmpty
+    }
+
+    func bucket(id: String) -> AntigravityQuotaBucket? {
+        buckets.first { $0.id == id }
+    }
+}
+
 /// Per-file incremental parse state stored in `token_scan_state`. The snapshot
 /// components keep the raw cumulative values (`TokenUsageVector`).
 struct TokenScanStateRecord: Equatable {
@@ -326,6 +359,7 @@ struct TokenUsageSnapshot {
     var modelsMonth: [TokenModelUsage] = []
     var stats = TokenUsageScanStats.empty
     var rateLimit: RateLimitSnapshot?
+    var antigravityQuota: AntigravityQuotaSnapshot?
     var alertState = UsageAlertEvaluator.State.inactive
     var isAlerting = false
 
@@ -336,6 +370,7 @@ struct TokenUsageSnapshot {
         activityDailyTotals: [TokenUsageDailyTotal],
         stats: TokenUsageScanStats,
         rateLimit: RateLimitSnapshot?,
+        antigravityQuota: AntigravityQuotaSnapshot? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> TokenUsageSnapshot {
@@ -352,6 +387,7 @@ struct TokenUsageSnapshot {
         var snapshot = TokenUsageSnapshot()
         snapshot.stats = stats
         snapshot.rateLimit = rateLimit
+        snapshot.antigravityQuota = antigravityQuota
         let todayRows = dailyRows.filter { $0.day == todayDay }
         let last7Rows = dailyRows.filter { $0.day >= start7 }
         let last30Rows = dailyRows.filter { $0.day >= start30 }

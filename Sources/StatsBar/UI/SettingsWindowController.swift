@@ -46,6 +46,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        tokenUsage.refreshAntigravityQuotaIfStale()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        tokenUsage.refreshAntigravityQuotaIfStale()
     }
 
     /// Drops the SwiftUI tree when the window closes so the dashboard's

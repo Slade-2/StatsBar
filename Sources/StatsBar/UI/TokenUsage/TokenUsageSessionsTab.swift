@@ -13,6 +13,7 @@ struct TokenUsageSessionsTab: View {
         case all
         case gpt
         case deepseek
+        case antigravity
         case other
 
         var id: String { rawValue }
@@ -22,6 +23,7 @@ struct TokenUsageSessionsTab: View {
             case .all: return "全部"
             case .gpt: return "ChatGPT"
             case .deepseek: return "DeepSeek"
+            case .antigravity: return "Antigravity"
             case .other: return "其他"
             }
         }
@@ -31,6 +33,7 @@ struct TokenUsageSessionsTab: View {
             case .all: return true
             case .gpt: return group == .gpt
             case .deepseek: return group == .deepseek
+            case .antigravity: return group == .antigravity
             case .other: return group == .other
             }
         }

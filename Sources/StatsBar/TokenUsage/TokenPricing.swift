@@ -2,14 +2,23 @@ import Foundation
 
 /// Central price table for the cost estimate (USD per 1M tokens).
 ///
-/// The table matches by model-name prefix, first match wins (list specific
-/// families before generic ones). DeepSeek entries use DeepSeek's official
-/// API prices (the current lineup is peak/valley priced), ChatGPT entries
-/// OpenAI's official API prices (cache-hit price applies to cached input;
-/// output covers reasoning too, which is a subset of output and never
-/// priced separately). Models without a matching prefix are counted but
-/// not priced.
+/// The table matches by model-name prefix (case-insensitive), first match wins
+/// (list specific families before generic ones). DeepSeek entries use
+/// DeepSeek's official API prices (the current lineup is peak/valley priced),
+/// ChatGPT entries OpenAI's official API prices, and Gemini 4 entries Google's
+/// standard API prices (Antigravity is subscription-based, so Gemini 4 costs
+/// are API-equivalent estimates rather than actual subscription billing).
+/// Cache-hit price applies to cached input; output covers reasoning too, which
+/// is a subset of output and never priced separately. Models without a matching
+/// prefix are counted but not priced.
 struct TokenPricingEntry {
+    struct IntroductoryRates {
+        let before: Date
+        let input: Double
+        let cachedInput: Double
+        let output: Double
+    }
+
     let prefix: String
     /// USD per 1M tokens; for `peakValley` models these are the PEAK
     /// prices (off-peak usage bills at exactly half).
@@ -18,9 +27,15 @@ struct TokenPricingEntry {
     let output: Double
     /// True for models on DeepSeek's current peak/valley schedule.
     var peakValley: Bool = false
+    /// Optional introductory rates applied to events recorded strictly before
+    /// `before` (UTC).
+    var introductoryRates: IntroductoryRates? = nil
 }
 
 enum TokenPricing {
+    /// 2026-12-01T00:00:00Z — start of Gemini 4 Carbon/Argon standard pricing.
+    private static let gemini4StandardEffectiveDate = Date(timeIntervalSince1970: 1_796_083_200)
+
     static let entries: [TokenPricingEntry] = [
         // OpenAI (USD / 1M tokens, supplied pricing checked 2026-11-18).
         // Short-context standard tier only: >272K input premiums and
@@ -72,7 +87,37 @@ enum TokenPricing {
         // historical sessions still estimate at what they actually cost.
         TokenPricingEntry(prefix: "deepseek-chat", input: 0.28, cachedInput: 0.028, output: 0.42),
         TokenPricingEntry(prefix: "deepseek-reasoner", input: 0.28, cachedInput: 0.028, output: 0.42),
-        TokenPricingEntry(prefix: "deepseek", input: 0.30, cachedInput: 0.006, output: 1.20, peakValley: true)
+        TokenPricingEntry(prefix: "deepseek", input: 0.30, cachedInput: 0.006, output: 1.20, peakValley: true),
+        // Google Gemini 4 (standard API pricing from 2026-12-01, USD / 1M tokens).
+        // Antigravity is subscription-based; these rates produce API-equivalent
+        // cost estimates rather than actual Antigravity billing.
+        // Carbon and Argon used introductory rates (2.00 / 0.10 / 10.00) before 2026-12-01 UTC.
+        TokenPricingEntry(
+            prefix: "gemini-4-carbon",
+            input: 4.00,
+            cachedInput: 0.20,
+            output: 20.00,
+            introductoryRates: .init(
+                before: gemini4StandardEffectiveDate,
+                input: 2.00,
+                cachedInput: 0.10,
+                output: 10.00
+            )
+        ),
+        TokenPricingEntry(
+            prefix: "gemini-4-argon",
+            input: 4.00,
+            cachedInput: 0.20,
+            output: 20.00,
+            introductoryRates: .init(
+                before: gemini4StandardEffectiveDate,
+                input: 2.00,
+                cachedInput: 0.10,
+                output: 10.00
+            )
+        ),
+        TokenPricingEntry(prefix: "gemini-4-neon", input: 3.00, cachedInput: 0.15, output: 15.00),
+        TokenPricingEntry(prefix: "gemini-4-hydrogen", input: 1.50, cachedInput: 0.075, output: 7.50)
     ]
 
     static func entry(for model: String) -> TokenPricingEntry? {
@@ -82,14 +127,27 @@ enum TokenPricing {
 
     /// Estimated cost in USD, nil when the model has no price entry.
     /// `date` is when the usage happened: peak/valley models are priced by
-    /// the window the timestamp falls into.
+    /// the window the timestamp falls into, and models with introductory
+    /// pricing apply the historical rate before their standard effective date.
     static func estimatedCost(_ counts: TokenUsageCounts, model: String, at date: Date) -> Double? {
         guard let entry = entry(for: model) else { return nil }
+        let inputRate: Double
+        let cachedRate: Double
+        let outputRate: Double
+        if let intro = entry.introductoryRates, date < intro.before {
+            inputRate = intro.input
+            cachedRate = intro.cachedInput
+            outputRate = intro.output
+        } else {
+            inputRate = entry.input
+            cachedRate = entry.cachedInput
+            outputRate = entry.output
+        }
         let factor = entry.peakValley && !isPeakTime(date) ? 0.5 : 1.0
         let million = 1_000_000.0
-        return (Double(counts.input) / million * entry.input
-            + Double(counts.cached) / million * entry.cachedInput
-            + Double(counts.output) / million * entry.output) * factor
+        return (Double(counts.input) / million * inputRate
+            + Double(counts.cached) / million * cachedRate
+            + Double(counts.output) / million * outputRate) * factor
     }
 
     /// DeepSeek peak windows: Monday-Friday 01:00-04:00 and 06:00-10:00 UTC.

@@ -268,6 +268,7 @@ struct AppSettings: Codable, Equatable {
     var screenshot = ScreenshotSettings()
     var mouse = MouseSettings()
     var tokenUsageEnabled = true
+    var antigravityUsageEnabled = true
     var showTokensStatusItem = true
     var tokenUsageAlertsEnabled = true
     var tokenUsageQuotaAlertThreshold = Self.defaultTokenUsageQuotaAlertThreshold
@@ -285,6 +286,7 @@ struct AppSettings: Codable, Equatable {
         case screenshot
         case mouse
         case tokenUsageEnabled
+        case antigravityUsageEnabled
         case showTokensStatusItem
         case tokenUsageAlertsEnabled
         case tokenUsageQuotaAlertThreshold
@@ -328,6 +330,10 @@ struct AppSettings: Codable, Equatable {
         tokenUsageEnabled = try container.decodeIfPresent(
             Bool.self,
             forKey: .tokenUsageEnabled
+        ) ?? true
+        antigravityUsageEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .antigravityUsageEnabled
         ) ?? true
         showTokensStatusItem = try container.decodeIfPresent(
             Bool.self,
@@ -376,7 +382,7 @@ final class SettingsStore: ObservableObject {
     @Published var isRecordingHotkey = false
 
     private static let storageKey = "StatsBar.Settings"
-    private static let schemaVersion = 10
+    private static let schemaVersion = 11
     private static let legacyHistoryRangeKeys = [
         "history.range.cpu",
         "history.range.mem",

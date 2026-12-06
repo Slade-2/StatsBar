@@ -9,6 +9,9 @@ struct TokenUsageOverviewTab: View {
 
     let snapshot: TokenUsageSnapshot
     let quotaThreshold: Int
+    let antigravityEnabled: Bool
+    let isFetchingAntigravityQuota: Bool
+    let antigravityQuotaError: String?
     let now: Date
     @Binding var selectedRange: TokenUsageRange
     let onOpenSettings: () -> Void
@@ -18,6 +21,15 @@ struct TokenUsageOverviewTab: View {
     private static let heroColumns = [
         GridItem(.adaptive(minimum: 240, maximum: 380), spacing: 14, alignment: .top)
     ]
+    private static let antigravityBucketColumns = [
+        GridItem(.adaptive(minimum: 160, maximum: 280), spacing: 10, alignment: .top)
+    ]
+    private static let antigravityBucketSpecs: [(id: String, title: String)] = [
+        ("gemini-weekly", "Gemini 周"),
+        ("gemini-5h", "Gemini 5 小时"),
+        ("3p-weekly", "Claude/GPT 周"),
+        ("3p-5h", "Claude/GPT 5 小时")
+    ]
     private static let collapsedModelLimit = 6
 
     var body: some View {
@@ -26,6 +38,9 @@ struct TokenUsageOverviewTab: View {
                 alertBanner
             }
             heroBentoSection
+            if snapshot.antigravityQuota != nil || antigravityEnabled {
+                antigravityQuotaSection
+            }
             analyticsSection
             activitySection
         }
@@ -349,6 +364,137 @@ struct TokenUsageOverviewTab: View {
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 132, maxHeight: 132, alignment: .topLeading)
         .tokenUsageCard(accent: GlassPalette.memoryAccent(for: colorScheme))
+    }
+
+    // MARK: - Antigravity Quota Section
+
+    private var antigravityQuotaSection: some View {
+        let accent = GlassPalette.antigravityAccent(for: colorScheme)
+        let quota = snapshot.antigravityQuota
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+                Text("Antigravity 额度")
+                    .font(.system(size: 13, weight: .semibold))
+                if let quota, quota.isStale {
+                    GlassStatusBadge(
+                        text: "已过期",
+                        symbolName: "exclamationmark.triangle.fill",
+                        tone: .warning
+                    )
+                    .help(quota.lastError ?? "上次刷新失败，当前显示缓存读数")
+                }
+                Spacer(minLength: 8)
+                if isFetchingAntigravityQuota {
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("刷新中…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let quota {
+                    Text("更新于 \(TokenFormatting.relativeTime(quota.fetchedAt, now: now))")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("抓取于 \(TokenFormatting.dateTime(quota.fetchedAt))，来自 agy usage（每 15 分钟自动刷新）")
+                } else {
+                    Text("来源：agy usage")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let quota, quota.hasBuckets {
+                LazyVGrid(columns: Self.antigravityBucketColumns, alignment: .leading, spacing: 10) {
+                    ForEach(Self.antigravityBucketSpecs, id: \.id) { spec in
+                        antigravityBucketTile(
+                            title: spec.title,
+                            bucket: quota.bucket(id: spec.id),
+                            isStale: quota.isStale
+                        )
+                    }
+                }
+            } else if isFetchingAntigravityQuota {
+                Text("正在通过 agy usage 获取 Antigravity 额度…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                HStack(spacing: 8) {
+                    Text(antigravityQuotaError.map { "暂无法获取 Antigravity 额度（\($0)）" } ?? "尚未获取 Antigravity 额度")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("前往设置") {
+                        onOpenSettings()
+                    }
+                    .controlSize(.small)
+                    .glassActionButton()
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tokenUsageCard(accent: accent)
+    }
+
+    private func antigravityBucketTile(
+        title: String,
+        bucket: AntigravityQuotaBucket?,
+        isStale: Bool
+    ) -> some View {
+        let remaining = bucket?.remainingPercent
+        let tint = remaining.map { TokenUsageQuotaStyle.tint(forRemaining: $0) } ?? .secondary
+        let percentText = remaining.map(TokenFormatting.usedPercent) ?? "—"
+        let resetText: String
+        if let resetsAt = bucket?.resetsAt {
+            resetText = TokenFormatting.relativeReset(resetsAt, now: now)
+        } else {
+            resetText = "—"
+        }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(percentText)
+                    .font(.system(size: 14, weight: .bold).monospacedDigit())
+                    .foregroundStyle(isStale ? tint.opacity(0.75) : tint)
+                    .animatedNumber(percentText)
+            }
+
+            GeometryReader { geometry in
+                let ratio = min(max((remaining ?? 0) / 100, 0), 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(GlassPalette.trackFill(for: colorScheme))
+                    if remaining != nil {
+                        Capsule()
+                            .fill(isStale ? tint.opacity(0.65) : tint)
+                            .frame(width: geometry.size.width * ratio)
+                            .animatedBar(ratio)
+                    }
+                }
+            }
+            .frame(height: 5)
+
+            Text(resetText)
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .recessedGlassWell(cornerRadius: GlassRadius.pill)
     }
 
     // MARK: - Range-Linked Analytics
@@ -830,6 +976,7 @@ struct TokenUsageOverviewTab: View {
         HStack(spacing: 10) {
             legendItem("DeepSeek", color: TokenUsageTheme.deepseek)
             legendItem("ChatGPT", color: TokenUsageTheme.gpt)
+            legendItem("Antigravity", color: TokenUsageTheme.antigravity)
             legendItem("其他", color: TokenUsageTheme.other)
         }
         .font(.system(size: 10))
@@ -870,7 +1017,7 @@ struct TokenUsageOverviewTab: View {
     }
 
     private func displayedGroups(in summary: TokenRangeSummary) -> [TokenProviderGroup] {
-        var groups: [TokenProviderGroup] = [.deepseek, .gpt]
+        var groups: [TokenProviderGroup] = [.deepseek, .gpt, .antigravity]
         let other = summary.totals(for: .other).counts
         if other.total > 0 || other.input > 0 || other.output > 0 || other.cached > 0 {
             groups.append(.other)

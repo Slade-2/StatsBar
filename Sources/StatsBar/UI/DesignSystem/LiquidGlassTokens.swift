@@ -194,6 +194,12 @@ enum GlassPalette {
             : Color(red: 13 / 255, green: 138 / 255, blue: 107 / 255)
     }
 
+    static func antigravityAccent(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 66 / 255, green: 133 / 255, blue: 244 / 255)
+            : Color(red: 26 / 255, green: 115 / 255, blue: 232 / 255)
+    }
+
     /// Monotonically ordered activity heatmap colors for Dark and Light Mode.
     static func heatmapColor(level: Int, colorScheme: ColorScheme) -> Color {
         let clamped = min(max(level, 0), 4)

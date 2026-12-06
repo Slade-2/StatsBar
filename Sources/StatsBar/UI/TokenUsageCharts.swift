@@ -2,10 +2,12 @@ import Charts
 import SwiftUI
 
 /// Fixed accent colors for the Tokens feature: DeepSeek yellow (#FFD60A),
-/// ChatGPT teal (#10A37F), and neutral gray for other providers.
+/// ChatGPT teal (#10A37F), Antigravity blue (#4285F4), and neutral gray for
+/// other providers.
 enum TokenUsageTheme {
     static let deepseek = Color(red: 255 / 255, green: 214 / 255, blue: 10 / 255)
     static let gpt = Color(red: 16 / 255, green: 163 / 255, blue: 127 / 255)
+    static let antigravity = Color(red: 66 / 255, green: 133 / 255, blue: 244 / 255)
     static let other = Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255)
 
     static func color(for group: TokenProviderGroup) -> Color {
@@ -14,6 +16,8 @@ enum TokenUsageTheme {
             return deepseek
         case .gpt:
             return gpt
+        case .antigravity:
+            return antigravity
         case .other:
             return other
         }
@@ -22,6 +26,7 @@ enum TokenUsageTheme {
     static let styleScale: KeyValuePairs<String, Color> = [
         TokenProviderGroup.deepseek.title: deepseek,
         TokenProviderGroup.gpt.title: gpt,
+        TokenProviderGroup.antigravity.title: antigravity,
         TokenProviderGroup.other.title: other
     ]
 }
