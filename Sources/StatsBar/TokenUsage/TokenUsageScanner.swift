@@ -2,7 +2,8 @@ import Foundation
 
 /// Incremental scanner for Codex session logs (`~/.codex/sessions/**/*.jsonl`,
 /// `~/.codex/archived_sessions/**/*.jsonl`) and Antigravity CLI transcripts
-/// (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`).
+/// (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`
+/// and `~/Library/Application Support/orca/agy-sessions/<hash>/brain/<id>/.system_generated/logs/transcript.jsonl`).
 ///
 /// Steady-state scans only `stat` every file; a changed file is read from its
 /// stored offset, deltas are upserted into `token_usage_daily` keyed by local
@@ -36,14 +37,24 @@ final class TokenUsageScanner {
         }
     }
 
+    private struct AntigravityTranscriptEntry {
+        let sessionID: String
+        let url: URL
+        /// `nil` uses the primary `antigravityTitles` lookup (`~/.gemini/antigravity-cli/conversation_summaries.db`);
+        /// non-nil points to an Orca isolated `<hash>/conversation_summaries.db`.
+        let summaryDatabaseURL: URL?
+    }
+
     private static let readChunkSize = 262_144
     private static let maximumReloadAttempts = 4
 
     private let historyStore: HistoryStore
     private let roots: [URL]
     private let antigravityRoot: URL
+    private let antigravityOrcaSessionsRoot: URL
     private let threadTitles = CodexThreadTitleLookup()
     private let antigravityTitles: AntigravityTitleLookup
+    private var antigravityOrcaTitleLookups: [URL: AntigravityTitleLookup] = [:]
     private let queue = DispatchQueue(
         label: "com.example.StatsBar.tokenscan",
         qos: .utility
@@ -54,12 +65,21 @@ final class TokenUsageScanner {
         historyStore: HistoryStore,
         roots: [URL]? = nil,
         antigravityRoot: URL? = nil,
+        antigravityOrcaSessionsRoot: URL? = nil,
         antigravityTitles: AntigravityTitleLookup? = nil
     ) {
         self.historyStore = historyStore
         self.roots = roots ?? Self.defaultRoots()
-        self.antigravityRoot = antigravityRoot ?? Self.defaultAntigravityRoot()
-        self.antigravityTitles = antigravityTitles ?? AntigravityTitleLookup()
+        let resolvedAntigravityRoot = antigravityRoot ?? Self.defaultAntigravityRoot()
+        self.antigravityRoot = resolvedAntigravityRoot
+        self.antigravityOrcaSessionsRoot = antigravityOrcaSessionsRoot
+            ?? Self.defaultAntigravityOrcaSessionsRoot()
+        self.antigravityTitles = antigravityTitles
+            ?? AntigravityTitleLookup(
+                databaseURL: resolvedAntigravityRoot
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("conversation_summaries.db")
+            )
     }
 
     static func defaultRoots() -> [URL] {
@@ -73,6 +93,16 @@ final class TokenUsageScanner {
     static func defaultAntigravityRoot() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+    }
+
+    static func defaultAntigravityOrcaSessionsRoot() -> URL {
+        let applicationSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return applicationSupport
+            .appendingPathComponent("orca/agy-sessions", isDirectory: true)
     }
 
     /// `reset` clears scan state and aggregates first (the settings page's
@@ -96,11 +126,15 @@ final class TokenUsageScanner {
         }
 
         let storedStates = historyStore.loadTokenScanStates()
-        let antigravityPrefix = antigravityRoot.standardizedFileURL.path + "/"
+        let antigravityPrefixes = [
+            antigravityRoot.standardizedFileURL.path + "/",
+            antigravityOrcaSessionsRoot.standardizedFileURL.path + "/"
+        ]
         var codexStoredStates: [String: TokenScanStateRecord] = [:]
         var antigravityStoredStates: [String: TokenScanStateRecord] = [:]
         for (path, state) in storedStates {
-            if path.hasPrefix(antigravityPrefix) {
+            if state.provider == TokenProviderGroup.antigravity.rawValue
+                || antigravityPrefixes.contains(where: { path.hasPrefix($0) }) {
                 antigravityStoredStates[path] = state
             } else {
                 codexStoredStates[path] = state
@@ -137,17 +171,24 @@ final class TokenUsageScanner {
         }
 
         var antigravitySessions: [String: SessionAccumulator] = [:]
+        var antigravitySessionSummaryDBs: [String: [URL?]] = [:]
         if includeAntigravity {
             let agFiles = discoverAntigravityFiles()
             let agPresentPaths = Set(agFiles.map { $0.url.path })
+            let activeOrcaSummaryDBs = Set(agFiles.compactMap(\.summaryDatabaseURL))
+            antigravityOrcaTitleLookups = antigravityOrcaTitleLookups.filter {
+                activeOrcaSummaryDBs.contains($0.key)
+            }
             for path in antigravityStoredStates.keys where !agPresentPaths.contains(path) {
                 removedPaths.append(path)
             }
+            var seenStepsBySession: [String: Set<Int>] = [:]
             for entry in agFiles {
                 guard let state = processAntigravityFile(
                     at: entry.url,
                     sessionID: entry.sessionID,
                     previous: antigravityStoredStates[entry.url.path],
+                    seenStepsBySession: &seenStepsBySession,
                     deltas: &deltas,
                     costs: &costs,
                     sessions: &antigravitySessions,
@@ -156,6 +197,13 @@ final class TokenUsageScanner {
                     continue
                 }
                 updatedStates.append(state)
+                if antigravitySessions[entry.sessionID] != nil {
+                    var databases = antigravitySessionSummaryDBs[entry.sessionID] ?? []
+                    if !databases.contains(entry.summaryDatabaseURL) {
+                        databases.append(entry.summaryDatabaseURL)
+                    }
+                    antigravitySessionSummaryDBs[entry.sessionID] = databases
+                }
             }
         }
 
@@ -164,7 +212,10 @@ final class TokenUsageScanner {
             session.record(id: id, preferredTitle: authoritativeTitles[id])
         }
         if !antigravitySessions.isEmpty {
-            let agSummaryTitles = antigravityTitles.titles(for: Set(antigravitySessions.keys))
+            let agSummaryTitles = resolveAntigravityTitles(
+                for: Set(antigravitySessions.keys),
+                summaryDBsBySession: antigravitySessionSummaryDBs
+            )
             sessionRecords.append(contentsOf: antigravitySessions.map { id, session in
                 session.record(id: id, preferredTitle: agSummaryTitles[id])
             })
@@ -242,10 +293,46 @@ final class TokenUsageScanner {
         return files.sorted { $0.path < $1.path }
     }
 
-    /// Discovers only `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`.
-    /// Never reads `transcript_full.jsonl`, `chunks/`, or other `~/.gemini/antigravity*` trees.
-    private func discoverAntigravityFiles() -> [(sessionID: String, url: URL)] {
-        let root = antigravityRoot.standardizedFileURL
+    /// Discovers only `.system_generated/logs/transcript.jsonl` under:
+    /// 1. `~/.gemini/antigravity-cli/brain/<conversation-id>/`
+    /// 2. `~/Library/Application Support/orca/agy-sessions/<hash>/brain/<conversation-id>/`
+    /// Never reads `transcript_full.jsonl`, `chunks/`, `media/`, other
+    /// `~/.gemini/antigravity*` trees, or any credential files in session roots.
+    private func discoverAntigravityFiles() -> [AntigravityTranscriptEntry] {
+        var results = discoverAntigravityFiles(
+            inBrainRoot: antigravityRoot,
+            summaryDatabaseURL: nil
+        )
+
+        let orcaRoot = antigravityOrcaSessionsRoot.standardizedFileURL
+        if let sessionContainers = try? fileManager.contentsOfDirectory(
+            at: orcaRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for container in sessionContainers {
+                guard (try? container.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                    continue
+                }
+                let brainRoot = container.appendingPathComponent("brain", isDirectory: true)
+                let summaryDatabaseURL = container
+                    .appendingPathComponent("conversation_summaries.db", isDirectory: false)
+                    .standardizedFileURL
+                results.append(contentsOf: discoverAntigravityFiles(
+                    inBrainRoot: brainRoot,
+                    summaryDatabaseURL: summaryDatabaseURL
+                ))
+            }
+        }
+
+        return results.sorted { $0.url.path < $1.url.path }
+    }
+
+    private func discoverAntigravityFiles(
+        inBrainRoot brainRoot: URL,
+        summaryDatabaseURL: URL?
+    ) -> [AntigravityTranscriptEntry] {
+        let root = brainRoot.standardizedFileURL
         guard let children = try? fileManager.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -254,7 +341,7 @@ final class TokenUsageScanner {
             return []
         }
 
-        var results: [(sessionID: String, url: URL)] = []
+        var results: [AntigravityTranscriptEntry] = []
         for directory in children {
             guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                 continue
@@ -268,16 +355,62 @@ final class TokenUsageScanner {
             var isDirectory: ObjCBool = false
             if fileManager.fileExists(atPath: transcriptURL.path, isDirectory: &isDirectory),
                !isDirectory.boolValue {
-                results.append((sessionID: sessionID, url: transcriptURL))
+                results.append(AntigravityTranscriptEntry(
+                    sessionID: sessionID,
+                    url: transcriptURL,
+                    summaryDatabaseURL: summaryDatabaseURL
+                ))
             }
         }
-        return results.sorted { $0.url.path < $1.url.path }
+        return results
+    }
+
+    private func resolveAntigravityTitles(
+        for sessionIDs: Set<String>,
+        summaryDBsBySession: [String: [URL?]]
+    ) -> [String: String] {
+        var primaryIDs = Set<String>()
+        var orcaIDsByDB: [URL: Set<String>] = [:]
+        for id in sessionIDs {
+            let candidates = summaryDBsBySession[id] ?? [nil]
+            for dbURL in candidates {
+                if let dbURL {
+                    orcaIDsByDB[dbURL, default: []].insert(id)
+                } else {
+                    primaryIDs.insert(id)
+                }
+            }
+        }
+
+        let primaryTitles = primaryIDs.isEmpty ? [:] : antigravityTitles.titles(for: primaryIDs)
+        var orcaTitlesByDB: [URL: [String: String]] = [:]
+        for (dbURL, ids) in orcaIDsByDB {
+            let lookup = antigravityOrcaTitleLookups[dbURL] ?? {
+                let created = AntigravityTitleLookup(databaseURL: dbURL)
+                antigravityOrcaTitleLookups[dbURL] = created
+                return created
+            }()
+            orcaTitlesByDB[dbURL] = lookup.titles(for: ids)
+        }
+
+        var resolved: [String: String] = [:]
+        for id in sessionIDs {
+            for dbURL in summaryDBsBySession[id] ?? [nil] {
+                let candidate = dbURL.map { orcaTitlesByDB[$0]?[id] } ?? primaryTitles[id]
+                if let title = candidate, !title.isEmpty {
+                    resolved[id] = title
+                    break
+                }
+            }
+        }
+        return resolved
     }
 
     private func processAntigravityFile(
         at url: URL,
         sessionID: String,
         previous: TokenScanStateRecord?,
+        seenStepsBySession: inout [String: Set<Int>],
         deltas: inout [TokenUsageKey: TokenUsageCounts],
         costs: inout [TokenUsageKey: Double],
         sessions: inout [String: SessionAccumulator],
@@ -308,7 +441,9 @@ final class TokenUsageScanner {
             try? handle.seek(toOffset: UInt64(startOffset))
         }
 
-        var seenSteps = historyStore.loadAntigravitySeenSteps(for: sessionID)
+        var seenSteps = seenStepsBySession[sessionID]
+            ?? historyStore.loadAntigravitySeenSteps(for: sessionID)
+        defer { seenStepsBySession[sessionID] = seenSteps }
         var framer = JSONLLineFramer()
         var finalSize = size
         var finalMtime = mtime
